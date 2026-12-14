@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const NS = "@cecilylove/dsh-plugin-desktop-notify"
     /** Reported by capabilities(); keep in step with package.json (cross-machine support). */
-    const VERSION = "0.1.0"
+    const VERSION = "0.1.1"
     const PREFERENCES_KEY = `${NS}:preferences`
 
     /** Defaults; override per field with the localStorage JSON described in README. */
@@ -147,14 +147,13 @@ window.__ModuleLoader__.load({
     const FLAT_ORDER_KEY = "__flat_session_order__"
     const ORDER_SETTLE_MS = 600
 
-    /** Ask the Host how one turn ended; undefined when it cannot answer in time. */
-    function lookupTurnKind(sessionId) {
+    /** Ask for the committed turn number and outcome; fall back to the observed run. */
+    function lookupTurnEnd(sessionId) {
       const lookup = fetch(`${TURN_KIND_PATH}?sessionId=${encodeURIComponent(sessionId)}`, {
         headers: { accept: "application/json" },
         cache: "no-store",
       })
         .then((response) => (response.ok ? response.json() : undefined))
-        .then((payload) => (typeof payload?.kind === "string" ? payload.kind : undefined))
         .catch(() => undefined)
       const timeout = new Promise((resolve) => {
         setTimeout(() => resolve(undefined), TURN_LOOKUP_TIMEOUT_MS)
@@ -310,10 +309,8 @@ window.__ModuleLoader__.load({
 
       /** sessionId -> { completed?: true, pendingKind?: string, error?: string } */
       const attention = new Map()
-      /** sessionId -> last observed { running, completed, pendingKind }, for edge detection. */
+      /** Per-session run and recent committed turns, independent of transient badge state. */
       const previous = new Map()
-      /** sessionId -> ms timestamp when the current turn was first seen running. */
-      const turnStartedAt = new Map()
       let lastBadge
       /**
        * The sessions that need you, in the order they started needing you.
@@ -552,20 +549,31 @@ window.__ModuleLoader__.load({
        * Host can still answer for it. A blocked, max-tokens or aborted turn is
        * not "finished", and calling it that is what makes the banner wrong.
        */
-      function deliverCompletion(sessionId, table, name, duration) {
-        const completed = () => {
-          notify("complete", sessionId, preferences.titleComplete || table.completeTitle, bodyText(table.complete(name, duration), preferences.maxBodyChars))
-        }
-        if (typeof fetch !== "function") {
-          completed()
-          return
-        }
-        void lookupTurnKind(sessionId).then((kind) => {
+      function deliverCompletion(sessionId, state, table, name, failed) {
+        const run = state.run
+        const duration = durationText(Date.now() - run.startedAt, languageOf())
+        const deliver = (end) => {
+          if (previous.get(sessionId) !== state || run.failed) return
+          if (Number.isSafeInteger(end?.turn)) {
+            // Lookups from back-to-back runs can resolve out of order.
+            const recent = (state.recentTurns ??= [])
+            if (recent.includes(end.turn)) return
+            recent.push(end.turn)
+            if (recent.length > 8) recent.shift()
+          }
+          const kind = end?.kind
+          if (kind === "error" || (!kind && failed)) {
+            if (state.run === run) onAgentError(sessionId, "")
+            return
+          }
+          if (!preferences.notifyComplete || kind === "forked" || kind === "interrupted") return
           if (kind === "blocked") return notify("complete:blocked", sessionId, table.blockedTitle, bodyText(table.blocked(name), preferences.maxBodyChars))
           if (kind === "max-tokens") return notify("complete:max-tokens", sessionId, table.maxTokensTitle, bodyText(table.maxTokens(name), preferences.maxBodyChars))
           if (kind === "aborted") return notify("complete:aborted", sessionId, table.abortedTitle, bodyText(table.aborted(name), preferences.maxBodyChars))
-          return completed()
-        })
+          notify("complete", sessionId, preferences.titleComplete || table.completeTitle, bodyText(table.complete(name, duration), preferences.maxBodyChars))
+        }
+        if (typeof fetch !== "function") return deliver()
+        void lookupTurnEnd(sessionId).then(deliver)
       }
 
       /** Post one banner; clicking it opens the session and raises the window. */
@@ -583,8 +591,8 @@ window.__ModuleLoader__.load({
         try {
           // No `tag` and no `silent`: Windows 11 silently drops web notifications
           // whose tag is longer than ~34 characters (electron/electron#40433), and
-          // a long per-session tag was exactly what this used to pass. Edge-based
-          // dedupe below already prevents the same banner firing twice.
+          // a long per-session tag was exactly what this used to pass. Deduplicate
+          // before delivery instead of relying on the OS to replace a banner.
           notification = new Notification(title, { body })
         } catch (error) {
           recordNotify({ kind, sessionId, result: `threw: ${String(error)}` })
@@ -667,36 +675,24 @@ window.__ModuleLoader__.load({
           // when the window (re)loaded would otherwise fire as a fresh edge,
           // one burst of banners per launch.
           const observed = previous.has(sessionId)
-          const before = previous.get(sessionId) ?? {}
+          const state = previous.get(sessionId) ?? {}
           const entry = attention.get(sessionId) ?? {}
-          // A failure already recorded for this turn owns the banner and the
-          // badge; the `running: true -> false` edge that follows it is the same
-          // event, not a second one.
-          const failurePending = entry.error !== undefined
           const looking = isLooking(summary)
           const completed = status?.completionUnread === true
           const pendingKind = pendingKindOf(status)
-          const running = status?.running === true
-          const justFinished = before.running === true && running === false
-          const finishedNow = justFinished || (observed && completed && before.completed !== true)
-          const completionEdge = finishedNow && !failurePending
-          const pendingEdge = observed && pendingKind !== undefined && pendingKind !== before.pendingKind
-
-          if (running) {
-            if (!turnStartedAt.has(sessionId)) turnStartedAt.set(sessionId, Date.now())
-          }
+          // Only an explicit stop ends an observed run. Reading, blurring and
+          // manual unread changes must never synthesize a completion.
+          const running = status?.running ?? state.running ?? false
+          const started = running && !state.running
+          if (started) state.run = { startedAt: Date.now(), failed: false }
+          const completionEdge = state.running === true && !running && !state.run.failed
+          const pendingEdge = observed && pendingKind !== undefined && pendingKind !== state.pendingKind
+          state.running = running
+          state.pendingKind = pendingKind
+          previous.set(sessionId, state)
 
           const table = copy(languageOf())
           const name = sessionName(summary, preferences.maxBodyChars)
-
-          if (completionEdge) {
-            const started = turnStartedAt.get(sessionId)
-            turnStartedAt.delete(sessionId)
-            const duration = started === undefined ? "" : durationText(Date.now() - started, languageOf())
-            // Watching it finish is only worth a banner when the user opted in.
-            const shouldNotify = preferences.notifyComplete && (looking ? preferences.notifyViewed : true)
-            if (shouldNotify) deliverCompletion(sessionId, table, name, duration)
-          }
 
           if (looking) {
             // Reading the session drops every fact for it, so the badge falls back.
@@ -718,7 +714,7 @@ window.__ModuleLoader__.load({
               completed: completionEdge || completed || entry.completed === true ? true : undefined,
               pendingKind,
               // A new turn clears the failure recorded for the previous one.
-              error: running ? undefined : entry.error,
+              error: started ? undefined : entry.error,
             })
           }
 
@@ -733,13 +729,14 @@ window.__ModuleLoader__.load({
             wanted.add(sessionId)
           }
 
-          previous.set(sessionId, { running, completed, pendingKind })
+          if (completionEdge && (!looking || preferences.notifyViewed) && (preferences.notifyComplete || preferences.notifyError)) {
+            deliverCompletion(sessionId, state, table, name, status?.completionFailed === true)
+          }
         }
 
         for (const sessionId of [...attention.keys()]) if (!seen.has(sessionId)) attention.delete(sessionId)
         for (const sessionId of [...previous.keys()]) if (!seen.has(sessionId)) {
           previous.delete(sessionId)
-          turnStartedAt.delete(sessionId)
         }
         updateTier(wanted)
         applyBadge()
@@ -751,12 +748,14 @@ window.__ModuleLoader__.load({
         const summaries = ctx.sessions.list.getSnapshot().byId ?? {}
         const summary = summaries[sessionId]
         if (preferences.excludeSubagents && isSubagent(summary)) return
+        const run = previous.get(sessionId)?.run
+        if (run?.failed) return
+        if (run) run.failed = true
         if (isLooking(summary)) return
         const table = copy(languageOf())
         const raw = typeof message === "string" ? message.trim() : ""
         const text = bodyText(raw, preferences.maxBodyChars)
         const before = attention.get(sessionId) ?? {}
-        turnStartedAt.delete(sessionId)
         setAttention(sessionId, { error: text === "" ? "中断" : text })
         if (preferences.notifyError && before.error !== text) {
           const title = preferences.titleError || table.errorTitle
@@ -773,14 +772,13 @@ window.__ModuleLoader__.load({
         return () => {
           offStatus()
           offList()
+          previous.clear()
         }
       }, `${NS}: status watch`)
 
       /*
-       * Focus and visibility are the half the host cannot see: a window in the
-       * background still shows a session in its main view, so `completionUnread`
-       * stays false. Re-evaluate on every focus edge so a banner appears when the
-       * app is in the background and the badge clears as soon as you look.
+       * Focus and visibility changes can update the unread flag. Re-evaluate
+       * the badge without treating that flag as a new turn ending.
        */
       ctx.effect(() => {
         const reevaluate = () => sync()

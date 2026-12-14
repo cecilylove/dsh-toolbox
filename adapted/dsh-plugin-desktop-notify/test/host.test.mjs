@@ -151,6 +151,9 @@ assert.equal(rejected.status, 400, "an empty request is refused")
 emit("session/event", main, { type: "turn/end", data: { turn: 4, reason: { kind: "aborted" } } })
 const turn = call("/cecilylove-desktop-notify/turn?sessionId=session-main", "GET")
 assert.equal(JSON.parse(turn.body).kind, "aborted", `the renderer can ask how the last turn ended: ${turn.body}`)
+assert.equal(JSON.parse(turn.body).turn, 4, "the renderer can deduplicate by committed turn number")
+emit("session/event", main, { type: "turn/start", data: { turn: 5 } })
+assert.deepEqual(JSON.parse(call("/cecilylove-desktop-notify/turn?sessionId=session-main", "GET").body), {}, "a new turn never inherits the previous outcome")
 
 // ---- the interface waits for a web server that activates later -------------
 {

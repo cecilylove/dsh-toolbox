@@ -265,6 +265,90 @@ for (const provider of ["@deepseek-ai/dsh-client-ui-session", "@deepseek-ai/dsh-
   check(`manifest injects ${provider}`, pkg.dsh.client.inject.includes(provider))
 }
 
+// Running and unread arrive separately. Each pair is [running, completionUnread].
+for (const [sequence, expected] of [
+  ["10 01 01", 1], ["10 00 01", 1], ["10 11 01", 1],
+  ["10 01 00 01 00 01", 1], ["00 01", 0], ["10 01 11 01", 2],
+]) {
+  const world = createWorld()
+  for (const [running, unread] of sequence.split(" ")) {
+    world.setState(new Map([["s", { running: running === "1", completionUnread: unread === "1" }]]), user("s", "任务"))
+    if (running === "1" && unread === "1") check(`unread does not finish a running task: ${sequence}`, world.notifications.length === expected - 1)
+  }
+  check(`${sequence}: ${expected} timed completion(s)`, world.notifications.length === expected &&
+    world.notifications.every(item => item.options.body.includes("用时")), world.notifications.length)
+  check(`${sequence}: unread still badges the session`, world.latestBadge() === 1)
+  world.dispose()
+}
+{
+  const world = createWorld()
+  world.setState(new Map([["s", { running: true }]]), viewed("s", "当前会话"))
+  world.setState(new Map([["s", { running: false }]]))
+  world.setFocus(false)
+  world.setState(new Map([["s", { running: false, completionUnread: true }]]))
+  world.setFocus(true)
+  check("leaving a viewed completion does not replay it", world.notifications.length === 0)
+  world.dispose()
+}
+{
+  const world = createWorld()
+  world.setState(new Map([["s", { running: true }]]), user("s", "失败任务"))
+  world.emitError("s", "boom")
+  world.setState(new Map([["s", { running: true, completionUnread: true }]]))
+  world.setState(new Map([["s", { running: false }]]))
+  check("status refresh after failure does not send success", world.notifications.length === 1 && world.notifications[0].title === "任务执行失败")
+  world.dispose()
+}
+{
+  let turn = 7
+  let kind = "completed"
+  const world = createWorld({ fetch: async url => {
+    const payload = url.includes("/turn?") ? { turn, kind } : []
+    return { ok: true, json: async () => payload }
+  } })
+  const finish = async (...ids) => {
+    for (const running of [true, false]) world.setState(new Map(ids.map(id => [id, { running }])), { ...user("a", "A"), ...user("b", "B") })
+    await world.settle(0)
+  }
+  await finish("a", "b")
+  check("equal turn numbers in separate sessions both notify", world.notifications.length === 2)
+  await finish("a", "b")
+  check("replayed running edges for the same host turns stay silent", world.notifications.length === 2)
+  turn++
+  await finish("a")
+  check("a distinct turn is not throttled", world.notifications.length === 3)
+  turn++
+  kind = "error"
+  await finish("a")
+  check("a committed failure does not look like success", world.notifications.length === 4 && world.notifications.at(-1).title === "任务执行失败")
+  world.dispose()
+}
+{
+  const world = createWorld({ fetch: async () => ({ ok: false }) })
+  world.setState(new Map([["s", { running: true }]]), user("s", "失败任务"))
+  world.setState(new Map([["s", { running: false }]]))
+  world.emitError("s", "boom")
+  await world.settle(0)
+  check("failure during host lookup cancels the pending success", world.notifications.length === 1 && world.notifications[0].title === "任务执行失败")
+  world.dispose()
+}
+{
+  const replies = []
+  const world = createWorld({ fetch: url => url.includes("/turn?")
+    ? new Promise(resolve => replies.push(turn => resolve({ ok: true, json: async () => ({ turn, kind: "completed" }) })))
+    : Promise.resolve({ ok: false }) })
+  for (let i = 0; i < 3; i++) {
+    world.setState(new Map([["s", { running: true }]]), user("s", "快速连续任务"))
+    world.setState(new Map([["s", { running: false }]]))
+  }
+  replies[1](2)
+  replies[0](1)
+  replies[2](2)
+  await world.settle(0)
+  check("out-of-order replies keep both distinct turns without replaying the second", world.notifications.length === 2)
+  world.dispose()
+}
+
 // 1. A background session finishes: one banner, Dock badge 1, click returns to it.
 {
   const world = createWorld()

@@ -6,7 +6,7 @@ Desktop notifications and an app-icon badge for DSH: a finished turn, a pending 
 
 ## What it does
 
-- **Turn finished** — including while the window is backgrounded or another app is in front
+- **Turn finished** — one timed banner per observed background run. Focus and unread changes update the badge without replaying a completion.
 - **You are needed** — a tool approval, a question, or a plan waiting for confirmation
 - **Turn failed** — the error is summarised in the body
 - **Badge** — the app icon carries the number of sessions that need you, cleared once you have looked

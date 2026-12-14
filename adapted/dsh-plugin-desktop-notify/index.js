@@ -234,7 +234,7 @@ function mountInterface(ctx, config, state) {
       }
       const sessionId = urlOf(request)?.searchParams.get("sessionId") ?? ""
       const entry = state.lastTurnEnds.get(sessionId)
-      answer(response, 200, entry === undefined ? {} : { kind: entry.kind, at: entry.at })
+      answer(response, 200, entry === undefined ? {} : { turn: entry.turn, kind: entry.kind, at: entry.at })
     }
 
     let disposers
@@ -430,11 +430,14 @@ export function apply(ctx, rawConfig) {
    * blocked, max-tokens, aborted — would be announced as "completed".
    */
   function rememberTurnEnd(session, event) {
-    if (event?.type !== "turn/end") return
+    if (event?.type !== "turn/end" && event?.type !== "turn/start") return
     const sessionId = session?.id
     if (typeof sessionId !== "string" || sessionId === "") return
     state.lastTurnEnds.delete(sessionId)
+    // A new run must never inherit the previous result.
+    if (event.type === "turn/start") return
     state.lastTurnEnds.set(sessionId, {
+      turn: event.data?.turn,
       kind: event?.data?.reason?.kind ?? "completed",
       at: new Date().toISOString(),
     })
