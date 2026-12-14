@@ -1,5 +1,5 @@
 /**
- * dsh-plugin-desktop-notify
+ * @cecilylove/dsh-plugin-desktop-notify
  *
  * Host plugin for a DeepSeek Harness profile: post a macOS notification when a
  * turn ends (completed / error / blocked / max-tokens) or when a tool approval
@@ -39,14 +39,14 @@ const DEFAULTS = {
   titleApproval: "DSH 需要你确认",
   notifyOnTurnEndKinds: ["completed", "aborted", "error", "blocked", "max-tokens"],
   maxBodyChars: 140,
-  logPath: "~/.dsh/desktop-notify.log",
+  logPath: "~/.dsh/cecilylove-desktop-notify.log",
   maxTrackedSessions: 64,
   /** Log the decision without spawning osascript/afplay; the tests use it. */
   dryRun: false,
   /** Local interface other tools post notifications to (see README). */
   api: true,
   /** Where the endpoint URL is written for those tools. */
-  endpointPath: "~/.dsh/desktop-notify.endpoint",
+  endpointPath: "~/.dsh/cecilylove-desktop-notify.endpoint",
   /** Longest accepted request body. */
   apiBodyLimit: 8192,
   /** How many unread requests the interface keeps. */
@@ -62,9 +62,9 @@ const TURN_END_BODIES = {
 }
 
 /** The URL path tools post to, and the paths the renderer drains and asks. */
-const API_REQUEST_PATH = "/desktop-notify/request"
-const API_PENDING_PATH = "/desktop-notify/pending"
-const API_TURN_PATH = "/desktop-notify/turn"
+const API_REQUEST_PATH = "/cecilylove-desktop-notify/request"
+const API_PENDING_PATH = "/cecilylove-desktop-notify/pending"
+const API_TURN_PATH = "/cecilylove-desktop-notify/turn"
 
 /** Read one JSON request body, bounded by `limit` bytes. */
 function readBody(request, limit) {
@@ -168,7 +168,7 @@ function mountInterface(ctx, config, state) {
     const rejected = (request, response, external) => {
       if (tokenOf(request) === token) return false
       if (external) {
-        answer(response, 401, { ok: false, error: "a token is required; post to the URL in ~/.dsh/desktop-notify.endpoint" })
+        answer(response, 401, { ok: false, error: "a token is required; post to the URL in the configured endpoint file" })
         return true
       }
       const connection = connectionOf()
@@ -291,7 +291,7 @@ function mountInterface(ctx, config, state) {
         }
       }
       if (endpointPath !== "") void rm(endpointPath, { force: true }).catch(() => {})
-    }, "desktop-notify: local interface")
+    }, "cecilylove-desktop-notify: local interface")
   }
 
   // A Host without `inject` (older composition) still gets one best-effort try.

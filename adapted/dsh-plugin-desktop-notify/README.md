@@ -1,16 +1,8 @@
-# dsh-plugin-desktop-notify
+# 桌面通知
 
-> 本地兼容版 `0.6.5-cecilylove.1`，基于 chendaleiQ 的 `0.6.5`。下方 npm 徽章指向上游原版。参见[改造记录与验证范围](UPSTREAM.md)。
+`@cecilylove/dsh-plugin-desktop-notify` · [English](README.en.md)
 
 给 DSH 加**桌面通知 + 应用图标小红点**：任务完成、等待你操作、任务失败时提醒你，点通知直接回到那个会话。
-
-[![npm](https://img.shields.io/npm/v/dsh-plugin-desktop-notify)](https://www.npmjs.com/package/dsh-plugin-desktop-notify)
-[![license](https://img.shields.io/npm/l/dsh-plugin-desktop-notify)](LICENSE)
-[![DeepSeek Harness plugin](https://img.shields.io/badge/DSH-plugin-4D6BFE)](https://github.com/chendaleiQ/dsh-plugin-desktop-notify)
-
-![任务跑完时右上角弹出的通知横幅（真实录屏）](https://raw.githubusercontent.com/chendaleiQ/dsh-plugin-desktop-notify/main/assets/demo.gif)
-
-*（真实录屏，只截取了通知区域）*
 
 ## 它做什么
 
@@ -26,13 +18,17 @@
 
 ## 安装
 
-在 DSH「插件 → 添加插件」中使用本目录的绝对路径（包含 `package.json` 的 `adapted/dsh-plugin-desktop-notify`），不要填写工具箱根目录或 npm 包名。无需编译。与上游同名，切换前先记录原来源，不要同时运行两份。
+在 DSH「插件 → 添加插件」中粘贴下方 Git 地址，将 `<SHA>` 替换为本仓库已推送的 40 位提交号。需要有私有仓库读取权限，无需发布到 npm。
 
-按插件管理器的提示刷新或重启后，核对版本 `0.6.5-cecilylove.1` 和启用状态。恢复原版时，将来源切回 `dsh-plugin-desktop-notify@0.6.5`，按需恢复原来的开关状态。
+```text
+git+https://github.com/cecilylove/dsh-toolbox.git#<SHA>&path:/adapted/dsh-plugin-desktop-notify
+```
+
+安装后核对完整包名，启用「桌面通知」，按管理器提示刷新或重启。无需卸载其他通知插件，但建议只启用一个，避免重复提醒、覆盖应用角标或争用会话排序。不会读取其他插件的偏好设置。
 
 ## 偏好
 
-存在浏览器 localStorage 的 `dsh-plugin-desktop-notify:preferences`：
+存在浏览器 localStorage 的 `@cecilylove/dsh-plugin-desktop-notify:preferences`：
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
@@ -56,28 +52,27 @@
 渲染层控制台：
 
 ```js
-__DSH_DESKTOP_NOTIFY__.capabilities()   // 平台、通知权限、小红点、服务可达性
-__DSH_DESKTOP_NOTIFY__.state()          // 小红点、待处理会话、最近一次通知/点击
-__DSH_DESKTOP_NOTIFY__.report()         // 上面全部 + 窗口焦点，便于排查
-__DSH_DESKTOP_NOTIFY__.orderState()     // 当前被排到前面的是哪几条、按什么顺序
+__CECILYLOVE_DESKTOP_NOTIFY__.capabilities()   // 平台、通知权限、小红点、服务可达性
+__CECILYLOVE_DESKTOP_NOTIFY__.state()          // 小红点、待处理会话、最近一次通知/点击
+__CECILYLOVE_DESKTOP_NOTIFY__.report()         // 上面全部 + 窗口焦点，便于排查
+__CECILYLOVE_DESKTOP_NOTIFY__.orderState()     // 当前被排到前面的是哪几条、按什么顺序
 ```
 
 
 ## 给其它工具用的通知接口
 
-宿主半边在**回环地址**上开了两个路由，供脚本、浏览器代理、定时任务调用：
+脚本、浏览器代理和定时任务只需向 `request` 接口发送通知，另外两个接口供插件内部使用。
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| `POST` | `/desktop-notify/request` | 发一条通知，body：`{"title": "...", "body": "...", "sessionId": "可选"}` |
-| `GET` | `/desktop-notify/pending` | 渲染层取走待显示的通知（脚本不用调） |
-| `GET` | `/desktop-notify/turn?sessionId=...` | 渲染层确认这一轮是怎么结束的（脚本不用调） |
-| `GET`/`POST` | `/desktop-notify/pins` | 渲染层读写「插件自己置顶了哪些会话」（脚本不用调） |
+| `POST` | `/cecilylove-desktop-notify/request` | 发一条通知，body：`{"title": "...", "body": "...", "sessionId": "可选"}` |
+| `GET` | `/cecilylove-desktop-notify/pending` | 渲染层取走待显示的通知（脚本不用调） |
+| `GET` | `/cecilylove-desktop-notify/turn?sessionId=...` | 渲染层确认这一轮是怎么结束的（脚本不用调） |
 
-地址写在 `~/.dsh/desktop-notify.endpoint`，所以调用方不用猜端口：
+地址写在 `~/.dsh/cecilylove-desktop-notify.endpoint`，所以调用方不用猜端口：
 
 ```bash
-curl -s "$(cat ~/.dsh/desktop-notify.endpoint)" \
+curl -s "$(cat ~/.dsh/cecilylove-desktop-notify.endpoint)" \
   -H 'content-type: application/json' \
   -d '{"title":"BrowserOS 需要你","body":"有一个接管请求"}'
 ```
@@ -87,7 +82,7 @@ Python（比如监听 neo 的守护脚本）：
 ```python
 import json, pathlib, urllib.request
 
-url = pathlib.Path.home().joinpath(".dsh/desktop-notify.endpoint").read_text().strip()
+url = pathlib.Path.home().joinpath(".dsh/cecilylove-desktop-notify.endpoint").read_text().strip()
 request = urllib.request.Request(
     url,
     data=json.dumps({"title": "BrowserOS 需要你", "body": "有一个接管请求"}).encode(),
@@ -126,4 +121,4 @@ node test/host.test.mjs        # 宿主兜底：dryRun 下的事件处理
 
 ## 协议
 
-MIT · 仓库 https://github.com/chendaleiQ/dsh-plugin-desktop-notify
+[MIT](LICENSE) · [来源与同步记录](UPSTREAM.md) · [项目仓库](https://github.com/cecilylove/dsh-toolbox)

@@ -59,6 +59,8 @@ console.log(readFileSync(log, "utf8"))
 
 // ---- local notification interface -------------------------------------------
 const routes = new Map()
+const upstream = { path: "/desktop-notify/request" }
+routes.set(upstream.path, upstream)
 const endpointFile = join(scratch, "endpoint")
 const webServer = {
   register(route) {
@@ -85,9 +87,11 @@ const apiCtx = {
 
 apply(apiCtx, { enabled: false, api: true, endpointPath: endpointFile, logPath: join(scratch, "api.log"), dryRun: true })
 await sleep(50)
-assert.equal(routes.has("/desktop-notify/request"), true, "the POST route is registered")
-assert.equal(routes.has("/desktop-notify/pending"), true, "the drain route is registered")
-assert.equal(routes.has("/desktop-notify/turn"), true, "the turn-kind route is registered")
+assert.equal(routes.has("/cecilylove-desktop-notify/request"), true, "the POST route is registered")
+assert.equal(routes.has("/cecilylove-desktop-notify/pending"), true, "the drain route is registered")
+assert.equal(routes.has("/cecilylove-desktop-notify/turn"), true, "the turn-kind route is registered")
+assert.equal(routes.get(upstream.path), upstream, "does not replace the upstream request handler")
+assert.equal(routes.size, 4, "adds only three namespaced routes")
 
 function call(path, method, payload, token) {
   const [routePath, query] = path.split("?")
@@ -120,32 +124,32 @@ function call(path, method, payload, token) {
 }
 
 const endpoint = readFileSync(endpointFile, "utf8").trim()
-assert.ok(endpoint.startsWith("http://127.0.0.1:4567/desktop-notify/request?token="), `the endpoint carries the address and a token: ${endpoint}`)
+assert.ok(endpoint.startsWith("http://127.0.0.1:4567/cecilylove-desktop-notify/request?token="), `the endpoint carries the address and a token: ${endpoint}`)
 const token = new URL(endpoint).searchParams.get("token")
 
-const unauthorized = call("/desktop-notify/request", "POST", { title: "x", body: "y" })
+const unauthorized = call("/cecilylove-desktop-notify/request", "POST", { title: "x", body: "y" })
 await sleep(80)
 assert.equal(unauthorized.status, 401, "a request without the token is refused")
 
-const accepted = call("/desktop-notify/request", "POST", { title: "neo 需要你", body: "有一个接管请求" }, token)
+const accepted = call("/cecilylove-desktop-notify/request", "POST", { title: "neo 需要你", body: "有一个接管请求" }, token)
 await sleep(80)
 assert.equal(accepted.status, 202, "a valid request is accepted")
 
-const drained = call("/desktop-notify/pending", "GET")
+const drained = call("/cecilylove-desktop-notify/pending", "GET")
 const items = JSON.parse(drained.body)
 assert.equal(items.length, 1)
 assert.equal(items[0].title, "neo 需要你")
 assert.equal(items[0].body, "有一个接管请求")
 
-const empty = call("/desktop-notify/pending", "GET")
+const empty = call("/cecilylove-desktop-notify/pending", "GET")
 assert.deepEqual(JSON.parse(empty.body), [], "draining empties the queue")
 
-const rejected = call("/desktop-notify/request", "POST", { body: "" }, token)
+const rejected = call("/cecilylove-desktop-notify/request", "POST", { body: "" }, token)
 await sleep(80)
 assert.equal(rejected.status, 400, "an empty request is refused")
 
 emit("session/event", main, { type: "turn/end", data: { turn: 4, reason: { kind: "aborted" } } })
-const turn = call("/desktop-notify/turn?sessionId=session-main", "GET")
+const turn = call("/cecilylove-desktop-notify/turn?sessionId=session-main", "GET")
 assert.equal(JSON.parse(turn.body).kind, "aborted", `the renderer can ask how the last turn ended: ${turn.body}`)
 
 // ---- the interface waits for a web server that activates later -------------
@@ -186,8 +190,8 @@ assert.equal(JSON.parse(turn.body).kind, "aborted", `the renderer can ask how th
   assert.equal(existsSync(lateEndpoint), false, "no endpoint file before the web server exists")
   activate()
   await sleep(60)
-  assert.equal(lateRoutes.has("/desktop-notify/request"), true, "the routes mount once the web server arrives")
-  assert.ok(readFileSync(lateEndpoint, "utf8").includes("/desktop-notify/request?token="), "the endpoint appears once the web server arrives")
+  assert.equal(lateRoutes.has("/cecilylove-desktop-notify/request"), true, "the routes mount once the web server arrives")
+  assert.ok(readFileSync(lateEndpoint, "utf8").includes("/cecilylove-desktop-notify/request?token="), "the endpoint appears once the web server arrives")
 }
 
 console.log("host interface: ok")

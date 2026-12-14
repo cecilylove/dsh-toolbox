@@ -1,6 +1,6 @@
 {
-  "name": "dsh-plugin-desktop-notify",
-  "version": "0.6.5-cecilylove.1",
+  "name": "@cecilylove/dsh-plugin-desktop-notify",
+  "version": "0.1.0",
   "private": true,
   "engines": {
     "dsh": "^0.3.0-rc.1"
@@ -43,7 +43,8 @@
       ]
     }
   },
-  "author": "chendaleiQ",
+  "author": "cecilylove",
+  "contributors": ["chendaleiQ"],
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -56,11 +57,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/chendaleiQ/dsh-plugin-desktop-notify.git"
+    "url": "git+https://github.com/cecilylove/dsh-toolbox.git",
+    "directory": "adapted/dsh-plugin-desktop-notify"
   },
-  "homepage": "https://github.com/chendaleiQ/dsh-plugin-desktop-notify#readme",
+  "homepage": "https://github.com/cecilylove/dsh-toolbox/tree/main/adapted/dsh-plugin-desktop-notify#readme",
   "bugs": {
-    "url": "https://github.com/chendaleiQ/dsh-plugin-desktop-notify/issues"
+    "url": "https://github.com/cecilylove/dsh-toolbox/issues"
   },
   "scripts": {
     "test": "node test/client.test.mjs && node test/host.test.mjs"

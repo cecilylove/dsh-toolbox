@@ -1,14 +1,8 @@
-# dsh-plugin-desktop-notify
+# Desktop notifications
+
+`@cecilylove/dsh-plugin-desktop-notify` · [中文](README.md)
 
 Desktop notifications and an app-icon badge for DSH: a finished turn, a pending approval or question, and a failure, with click-through back to that session.
-
-[![npm](https://img.shields.io/npm/v/dsh-plugin-desktop-notify)](https://www.npmjs.com/package/dsh-plugin-desktop-notify)
-[![license](https://img.shields.io/npm/l/dsh-plugin-desktop-notify)](LICENSE)
-[![DeepSeek Harness plugin](https://img.shields.io/badge/DSH-plugin-4D6BFE)](https://github.com/chendaleiQ/dsh-plugin-desktop-notify)
-
-![The notification banner that appears when a turn finishes (real screen recording)](https://raw.githubusercontent.com/chendaleiQ/dsh-plugin-desktop-notify/main/assets/demo.gif)
-
-*(A real screen recording, cropped to the notification area.)*
 
 ## What it does
 
@@ -22,19 +16,17 @@ Subagent sessions are skipped by default.
 
 ## Install
 
-DSH desktop → **Plugins** → Install, then paste the package name:
+In **Plugins → Add plugin**, paste this Git spec with `<SHA>` replaced by a full 40-character commit from this private repository:
 
 ```
-dsh-plugin-desktop-notify
+git+https://github.com/cecilylove/dsh-toolbox.git#<SHA>&path:/adapted/dsh-plugin-desktop-notify
 ```
 
-Press **⌘R** afterwards. The GitHub address
-(`https://github.com/chendaleiQ/dsh-plugin-desktop-notify`) and an absolute local
-directory work the same way.
+Enable Desktop notifications and follow the manager's reload instructions. Keep other notification plugins disabled to avoid duplicate banners and contention for the app badge or session order.
 
 ## Preferences
 
-Stored in localStorage under `dsh-plugin-desktop-notify.preferences`:
+Stored in localStorage under `@cecilylove/dsh-plugin-desktop-notify:preferences`:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -59,28 +51,27 @@ by default, English once the app is switched.
 From the renderer console:
 
 ```js
-__DSH_DESKTOP_NOTIFY__.capabilities()
-__DSH_DESKTOP_NOTIFY__.state()
-__DSH_DESKTOP_NOTIFY__.report()
+__CECILYLOVE_DESKTOP_NOTIFY__.capabilities()
+__CECILYLOVE_DESKTOP_NOTIFY__.state()
+__CECILYLOVE_DESKTOP_NOTIFY__.report()
 ```
 
 
 ## Notification interface for other tools
 
-The Host half exposes two loopback routes for scripts, browser agents and cron
-jobs:
+Scripts and cron jobs should only use the POST route. The renderer uses the two GET routes.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/desktop-notify/request` | Post one notification: `{"title": "...", "body": "...", "sessionId": "optional"}` |
-| `GET` | `/desktop-notify/turn?sessionId=...` | the renderer asks how the last turn ended (callers do not need it) |
-| `GET` | `/desktop-notify/pending` | The renderer drains what is waiting (scripts do not call it) |
+| `POST` | `/cecilylove-desktop-notify/request` | Post one notification: `{"title": "...", "body": "...", "sessionId": "optional"}` |
+| `GET` | `/cecilylove-desktop-notify/turn?sessionId=...` | the renderer asks how the last turn ended (callers do not need it) |
+| `GET` | `/cecilylove-desktop-notify/pending` | The renderer drains what is waiting (scripts do not call it) |
 
-The address is written to `~/.dsh/desktop-notify.endpoint`, so callers never guess
+The address is written to `~/.dsh/cecilylove-desktop-notify.endpoint`, so callers never guess
 the port:
 
 ```bash
-curl -s "$(cat ~/.dsh/desktop-notify.endpoint)" \
+curl -s "$(cat ~/.dsh/cecilylove-desktop-notify.endpoint)" \
   -H 'content-type: application/json' \
   -d '{"title":"BrowserOS needs you","body":"A takeover request is waiting"}'
 ```
@@ -90,7 +81,7 @@ Python:
 ```python
 import json, pathlib, urllib.request
 
-url = pathlib.Path.home().joinpath(".dsh/desktop-notify.endpoint").read_text().strip()
+url = pathlib.Path.home().joinpath(".dsh/cecilylove-desktop-notify.endpoint").read_text().strip()
 request = urllib.request.Request(
     url,
     data=json.dumps({"title": "BrowserOS needs you", "body": "A takeover request is waiting"}).encode(),
@@ -131,4 +122,4 @@ node test/host.test.mjs
 
 ## License
 
-MIT · https://github.com/chendaleiQ/dsh-plugin-desktop-notify
+[MIT](LICENSE) · [Attribution and sync history](UPSTREAM.md) · [Repository](https://github.com/cecilylove/dsh-toolbox)

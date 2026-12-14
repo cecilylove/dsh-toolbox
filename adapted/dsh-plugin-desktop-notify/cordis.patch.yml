@@ -1,4 +1,4 @@
-# The dsh-plugin-desktop-notify bundle patch.
+# The @cecilylove/dsh-plugin-desktop-notify bundle patch.
 #
 # Two halves, one package:
 #
@@ -12,8 +12,8 @@
 #   bundle look inactive to the plugin manager). Turning it on while the client
 #   half also runs double-notifies.
 - insert:
-    - id: desktop-notify
-      name: 'dsh-plugin-desktop-notify'
+    - id: cecilylove-desktop-notify
+      name: '@cecilylove/dsh-plugin-desktop-notify'
       config:
         # Host fallback is off: the renderer half posts the banner.
         enabled: false
@@ -34,4 +34,4 @@
           - blocked
           - max-tokens
         maxBodyChars: 140
-        logPath: '~/.dsh/desktop-notify.log'
+        logPath: '~/.dsh/cecilylove-desktop-notify.log'

@@ -1,5 +1,5 @@
 /**
- * dsh-plugin-desktop-notify — renderer half.
+ * @cecilylove/dsh-plugin-desktop-notify — renderer half.
  *
  * Mirrors what the Codex desktop app does for "something needs you":
  *
@@ -20,17 +20,17 @@
  * so "read" means "opened that session in the main view", exactly like the
  * official UI. Failures are event-sourced from `api-session/error`.
  *
- * Diagnostics: `window.__DSH_DESKTOP_NOTIFY__` in DevTools (⌘⌥I) reports the
+ * Diagnostics: `window.__CECILYLOVE_DESKTOP_NOTIFY__` in DevTools (⌘⌥I) reports the
  * capabilities and the live attention state, and can drive each surface by
  * hand.
  */
 
 window.__ModuleLoader__.load({
-  id: "dsh-plugin-desktop-notify",
+  id: "@cecilylove/dsh-plugin-desktop-notify",
   factory: (require) => {
-    const NS = "dsh-plugin-desktop-notify"
+    const NS = "@cecilylove/dsh-plugin-desktop-notify"
     /** Reported by capabilities(); keep in step with package.json (cross-machine support). */
-    const VERSION = "0.6.5-cecilylove.1"
+    const VERSION = "0.1.0"
     const PREFERENCES_KEY = `${NS}:preferences`
 
     /** Defaults; override per field with the localStorage JSON described in README. */
@@ -141,7 +141,7 @@ window.__ModuleLoader__.load({
      * long the banner waits for it. Session status only carries `running` and
      * `completionUnread`, so without this ask every ending reads as "completed".
      */
-    const TURN_KIND_PATH = "/desktop-notify/turn"
+    const TURN_KIND_PATH = "/cecilylove-desktop-notify/turn"
     const TURN_LOOKUP_TIMEOUT_MS = 800
     /** The sidebar's flat-list order key, and how long a tier change waits before it is written. */
     const FLAT_ORDER_KEY = "__flat_session_order__"
@@ -485,7 +485,7 @@ window.__ModuleLoader__.load({
        * banner is a real DeepSeek Harness notification rather than a script
        * host's.
        */
-      const EXTERNAL_PENDING_PATH = "/desktop-notify/pending"
+      const EXTERNAL_PENDING_PATH = "/cecilylove-desktop-notify/pending"
       let externalTimer
       let externalStopped = false
       const showExternal = (item) => {
@@ -774,7 +774,7 @@ window.__ModuleLoader__.load({
           offStatus()
           offList()
         }
-      }, "dsh-plugin-desktop-notify: status watch")
+      }, `${NS}: status watch`)
 
       /*
        * Focus and visibility are the half the host cannot see: a window in the
@@ -804,7 +804,7 @@ window.__ModuleLoader__.load({
             }
           }
         }
-      }, "dsh-plugin-desktop-notify: focus watch")
+      }, `${NS}: focus watch`)
 
       ctx.effect(() => {
         let remote
@@ -818,12 +818,12 @@ window.__ModuleLoader__.load({
         return () => {
           if (typeof off === "function") off()
         }
-      }, "dsh-plugin-desktop-notify: failure watch")
+      }, `${NS}: failure watch`)
 
       ctx.effect(() => () => {
         externalStopped = true
         clearInterval(externalTimer)
-      }, "dsh-plugin-desktop-notify: external interface release")
+      }, `${NS}: external interface release`)
 
       ctx.effect(() => () => {
         try {
@@ -831,10 +831,11 @@ window.__ModuleLoader__.load({
         } catch {
           /* nothing to clear */
         }
-      }, "dsh-plugin-desktop-notify: badge release")
+      }, `${NS}: badge release`)
 
       /* Give the sidebar back the order this plugin took when it unloads. */
       ctx.effect(() => () => {
+        clearTimeout(tierTimer)
         const view = ctx.uiWorkspace?.view
         if (typeof view?.setSessionOrder !== "function") return
         for (const [key, signature] of lastOrderByKey) {
@@ -846,14 +847,14 @@ window.__ModuleLoader__.load({
           }
         }
         lastOrderByKey.clear()
-      }, "dsh-plugin-desktop-notify: order release")
+      }, `${NS}: order release`)
 
       /*
        * Diagnostic surface for DevTools (⌘⌥I):
-       *   __DSH_DESKTOP_NOTIFY__.capabilities()      — what this renderer supports
-       *   __DSH_DESKTOP_NOTIFY__.state()             — live attention + badge
-       *   __DSH_DESKTOP_NOTIFY__.simulateComplete()  — banner + badge, end to end
-       *   __DSH_DESKTOP_NOTIFY__.reset()             — undo the simulation
+       *   __CECILYLOVE_DESKTOP_NOTIFY__.capabilities()      — what this renderer supports
+       *   __CECILYLOVE_DESKTOP_NOTIFY__.state()             — live attention + badge
+       *   __CECILYLOVE_DESKTOP_NOTIFY__.simulateComplete()  — banner + badge, end to end
+       *   __CECILYLOVE_DESKTOP_NOTIFY__.reset()             — undo the simulation
        */
       const diagnostics = {
         version: VERSION,
@@ -910,7 +911,7 @@ window.__ModuleLoader__.load({
           scheduleOrderWrite()
           return this.orderState()
         },
-        simulateComplete(sessionId = "desktop-notify-simulation") {
+        simulateComplete(sessionId = "cecilylove-desktop-notify-simulation") {
           const table = copy(languageOf())
           setAttention(sessionId, { completed: true })
           notify("complete", sessionId, preferences.titleComplete || table.completeTitle, table.complete("", durationText(12000, languageOf())))
@@ -981,16 +982,21 @@ window.__ModuleLoader__.load({
         },
         /** Fire the plugin's real delivery path (tag + silent), so its options can be compared. */
         testNotifyPath() {
-          notify("probe", "desktop-notify-probe", "DSH 通知自检（插件路径）", "这条走插件真实的 notify()，带 tag/silent 参数")
+          notify("probe", "cecilylove-desktop-notify-probe", "DSH 通知自检（插件路径）", "这条走插件真实的 notify()，带 tag/silent 参数")
           return lastNotify ?? null
         },
       }
-      try {
-        window.__DSH_DESKTOP_NOTIFY__ = diagnostics
-        console.info(`[desktop-notify] loaded — ${JSON.stringify(diagnostics.capabilities())}`)
-      } catch {
-        /* a locked-down window simply leaves the diagnostics unset */
-      }
+      ctx.effect(() => {
+        try {
+          window.__CECILYLOVE_DESKTOP_NOTIFY__ = diagnostics
+          console.info(`[${NS}] loaded — ${JSON.stringify(diagnostics.capabilities())}`)
+        } catch {
+          /* a locked-down window simply leaves the diagnostics unset */
+        }
+        return () => {
+          if (window.__CECILYLOVE_DESKTOP_NOTIFY__ === diagnostics) delete window.__CECILYLOVE_DESKTOP_NOTIFY__
+        }
+      }, `${NS}: diagnostics`)
     }
 
     return { inject, apply }

@@ -31,7 +31,8 @@ const check = (name, condition, detail) => {
 }
 
 /** Build one isolated renderer world, so module state never leaks between scenarios. */
-function createWorld({ preferences } = {}) {
+function createWorld({ preferences, fetch } = {}) {
+  const disposers = []
   const notifications = []
   const badgeWrites = []
   const opened = []
@@ -63,9 +64,10 @@ function createWorld({ preferences } = {}) {
     }
   }
 
-  const store = new Map()
+  // If the client accidentally reads the upstream settings, notifications will stop.
+  const store = new Map([["dsh-plugin-desktop-notify:preferences", '{"notifications":false}']])
   if (preferences !== undefined) {
-    store.set("dsh-plugin-desktop-notify:preferences", JSON.stringify(preferences))
+    store.set(`${pkg.name}:preferences`, JSON.stringify(preferences))
   }
 
   const fire = (table, names) => {
@@ -73,12 +75,14 @@ function createWorld({ preferences } = {}) {
   }
 
   const sandbox = {
+    fetch,
     console,
     setInterval,
     clearInterval,
     setTimeout,
     clearTimeout,
     window: {
+      __DSH_DESKTOP_NOTIFY__: "upstream",
       __ModuleLoader__: {
         load(definition) {
           loader = definition
@@ -146,6 +150,7 @@ function createWorld({ preferences } = {}) {
   const ctx = {
     effect(register) {
       const dispose = register()
+      if (typeof dispose === "function") disposers.push(dispose)
       return typeof dispose === "function" ? dispose : undefined
     },
     get(name) {
@@ -225,7 +230,10 @@ function createWorld({ preferences } = {}) {
       fire(documentListeners, ["visibilitychange"])
     },
     latestBadge: () => badgeWrites.at(-1),
-    diagnostics: () => sandbox.window.__DSH_DESKTOP_NOTIFY__,
+    moduleId: loader.id,
+    diagnostics: () => sandbox.window.__CECILYLOVE_DESKTOP_NOTIFY__,
+    upstreamDiagnostics: () => sandbox.window.__DSH_DESKTOP_NOTIFY__,
+    dispose: () => { while (disposers.length) disposers.pop()() },
     orderWrites: () => orderWrites,
     setWorkspaces: (items) => {
       workspaceItems = items
@@ -239,6 +247,20 @@ const user = (id, title, extra = {}) => ({ [id]: { id, title, origin: "user", ..
 const viewed = (id, title) => user(id, title, { retainedBy: { mainView: 1 } })
 
 console.log("client-half harness")
+{
+  const paths = []
+  const world = createWorld({ fetch: async (url) => { paths.push(url); return { ok: false } } })
+  const patch = readFileSync(join(here, "..", pkg.dsh.bundle.patch), "utf8")
+  check("package has an independent identity", pkg.name === "@cecilylove/dsh-plugin-desktop-notify")
+  check("module and patch match package", world.moduleId === pkg.name && patch.includes(`name: '${pkg.name}'`))
+  check("patch has its own row", patch.includes("id: cecilylove-desktop-notify"))
+  check("diagnostics coexist", world.upstreamDiagnostics() === "upstream" && world.diagnostics()?.version === pkg.version)
+  world.setState(new Map([["a", { running: true }]]), user("a", "task"))
+  world.setState(new Map([["a", { running: false, completionUnread: true }]]))
+  check("poll and turn requests use the dedicated routes", paths.join(",") === "/cecilylove-desktop-notify/pending,/cecilylove-desktop-notify/turn?sessionId=a", paths)
+  world.dispose()
+  check("unload only clears our diagnostics", world.upstreamDiagnostics() === "upstream" && world.diagnostics() === undefined)
+}
 for (const provider of ["@deepseek-ai/dsh-client-ui-session", "@deepseek-ai/dsh-client-ui-session-status"]) {
   check(`manifest injects ${provider}`, pkg.dsh.client.inject.includes(provider))
 }
