@@ -8,7 +8,7 @@
  * session that needs attention, backgrounded window counts as "not watching",
  * failures clear on the next turn or on view), not how macOS renders a banner.
  *
- * Usage: node dev/client-harness.mjs
+ * Usage: node test/client.test.mjs
  */
 
 import { readFileSync } from "node:fs"
@@ -18,6 +18,7 @@ import vm from "node:vm"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, "..", "lib", "client.js"), "utf8")
+const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"))
 
 const failures = []
 const check = (name, condition, detail) => {
@@ -195,6 +196,10 @@ function createWorld({ preferences } = {}) {
   const plugin = loader.factory(() => {
     throw new Error("the client half must not require anything")
   })
+  // A plain object would let the client read undeclared Cordis services.
+  for (const key of ["uiSession", "uiSession.sessionStatus"]) {
+    if (!plugin.inject.includes(key)) throw new Error(`cannot get property "${key}" without inject`)
+  }
   plugin.apply(ctx)
 
   return {
@@ -234,6 +239,9 @@ const user = (id, title, extra = {}) => ({ [id]: { id, title, origin: "user", ..
 const viewed = (id, title) => user(id, title, { retainedBy: { mainView: 1 } })
 
 console.log("client-half harness")
+for (const provider of ["@deepseek-ai/dsh-client-ui-session", "@deepseek-ai/dsh-client-ui-session-status"]) {
+  check(`manifest injects ${provider}`, pkg.dsh.client.inject.includes(provider))
+}
 
 // 1. A background session finishes: one banner, Dock badge 1, click returns to it.
 {
@@ -459,7 +467,6 @@ console.log("client-half harness")
 // 10. The renderer half reports the version the package actually ships.
 {
   const world = createWorld()
-  const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"))
   check("client VERSION matches package.json", world.diagnostics()?.version === pkg.version, `${world.diagnostics()?.version} vs ${pkg.version}`)
 }
 

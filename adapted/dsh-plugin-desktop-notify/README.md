@@ -1,5 +1,7 @@
 # dsh-plugin-desktop-notify
 
+> 本地兼容版 `0.6.5-cecilylove.1`，基于 chendaleiQ 的 `0.6.5`。下方 npm 徽章指向上游原版。参见[改造记录与验证范围](UPSTREAM.md)。
+
 给 DSH 加**桌面通知 + 应用图标小红点**：任务完成、等待你操作、任务失败时提醒你，点通知直接回到那个会话。
 
 [![npm](https://img.shields.io/npm/v/dsh-plugin-desktop-notify)](https://www.npmjs.com/package/dsh-plugin-desktop-notify)
@@ -24,18 +26,13 @@
 
 ## 安装
 
-DSH 桌面版 → 左侧栏「插件」→ 安装，填包名：
+在 DSH「插件 → 添加插件」中使用本目录的绝对路径（包含 `package.json` 的 `adapted/dsh-plugin-desktop-notify`），不要填写工具箱根目录或 npm 包名。无需编译。与上游同名，切换前先记录原来源，不要同时运行两份。
 
-```
-dsh-plugin-desktop-notify
-```
-
-装完按 **⌘R** 刷新窗口。也可以填 GitHub 地址
-（`https://github.com/chendaleiQ/dsh-plugin-desktop-notify`）或本地目录的绝对路径。
+按插件管理器的提示刷新或重启后，核对版本 `0.6.5-cecilylove.1` 和启用状态。恢复原版时，将来源切回 `dsh-plugin-desktop-notify@0.6.5`，按需恢复原来的开关状态。
 
 ## 偏好
 
-存在浏览器 localStorage 的 `dsh-plugin-desktop-notify.preferences`：
+存在浏览器 localStorage 的 `dsh-plugin-desktop-notify:preferences`：
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-const log = process.argv[2] ?? "/tmp/dsh-notify-test.log"
+const scratch = mkdtempSync(join(tmpdir(), "dsh-notify-test-"))
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }))
+const log = process.argv[2] ?? join(scratch, "host.log")
 const handlers = new Map()
 
 const ctx = {
@@ -55,7 +59,7 @@ console.log(readFileSync(log, "utf8"))
 
 // ---- local notification interface -------------------------------------------
 const routes = new Map()
-const endpointFile = `/tmp/dsh-notify-endpoint-${process.pid}`
+const endpointFile = join(scratch, "endpoint")
 const webServer = {
   register(route) {
     routes.set(route.path, route)
@@ -79,7 +83,7 @@ const apiCtx = {
   },
 }
 
-apply(apiCtx, { enabled: false, api: true, endpointPath: endpointFile, logPath: "/tmp/dsh-notify-api.log", dryRun: true })
+apply(apiCtx, { enabled: false, api: true, endpointPath: endpointFile, logPath: join(scratch, "api.log"), dryRun: true })
 await sleep(50)
 assert.equal(routes.has("/desktop-notify/request"), true, "the POST route is registered")
 assert.equal(routes.has("/desktop-notify/pending"), true, "the drain route is registered")
@@ -148,7 +152,7 @@ assert.equal(JSON.parse(turn.body).kind, "aborted", `the renderer can ask how th
 {
   const lateRoutes = new Map()
   let activate
-  const lateEndpoint = `/tmp/dsh-notify-late-${process.pid}`
+  const lateEndpoint = join(scratch, "late-endpoint")
   const deferredCtx = {
     on() {
       return () => {}
@@ -177,7 +181,7 @@ assert.equal(JSON.parse(turn.body).kind, "aborted", `the renderer can ask how th
       })
     },
   }
-  apply(deferredCtx, { enabled: false, api: true, endpointPath: lateEndpoint, logPath: "/tmp/dsh-notify-late.log", dryRun: true })
+  apply(deferredCtx, { enabled: false, api: true, endpointPath: lateEndpoint, logPath: join(scratch, "late.log"), dryRun: true })
   await sleep(20)
   assert.equal(existsSync(lateEndpoint), false, "no endpoint file before the web server exists")
   activate()

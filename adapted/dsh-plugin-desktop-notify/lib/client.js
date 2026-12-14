@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const NS = "dsh-plugin-desktop-notify"
     /** Reported by capabilities(); keep in step with package.json (cross-machine support). */
-    const VERSION = "0.6.5"
+    const VERSION = "0.6.5-cecilylove.1"
     const PREFERENCES_KEY = `${NS}:preferences`
 
     /** Defaults; override per field with the localStorage JSON described in README. */
@@ -283,7 +283,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const inject = ["sessions", "uiSession", "uiWorkspace", "locale"]
+    const inject = ["sessions", "uiSession", "uiSession.sessionStatus", "uiWorkspace", "locale"]
 
     /**
      * @param ctx - Client root context.

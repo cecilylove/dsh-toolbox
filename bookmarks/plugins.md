@@ -38,7 +38,7 @@
 
 **[Desktop Notify](https://github.com/chendaleiQ/dsh-plugin-desktop-notify)** · [`dsh-plugin-desktop-notify`](https://www.npmjs.com/package/dsh-plugin-desktop-notify) · `0.6.5` · 任务完成、等待确认或失败时发送桌面通知并更新角标。
 
-页面同步曾报错：`cannot get property "uiSession.sessionStatus" without inject`。见 [上游 Issue #1](https://github.com/chendaleiQ/dsh-plugin-desktop-notify/issues/1)。本仓库只跟踪问题，未改造插件，也未在当前版本验证修复方案。
+原版页面同步曾报错：`cannot get property "uiSession.sessionStatus" without inject`。见 [上游 Issue #1](https://github.com/chendaleiQ/dsh-plugin-desktop-notify/issues/1)。[本地改造版](../adapted/dsh-plugin-desktop-notify/UPSTREAM.md) `0.6.5-cecilylove.1` 已通过隔离测试，尚未替换已停用的原版。
 
 ## 附：已启用的官方可选功能
 
