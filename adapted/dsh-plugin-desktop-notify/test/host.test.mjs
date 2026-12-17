@@ -91,7 +91,24 @@ assert.equal(routes.has("/cecilylove-desktop-notify/request"), true, "the POST r
 assert.equal(routes.has("/cecilylove-desktop-notify/pending"), true, "the drain route is registered")
 assert.equal(routes.has("/cecilylove-desktop-notify/turn"), true, "the turn-kind route is registered")
 assert.equal(routes.get(upstream.path), upstream, "does not replace the upstream request handler")
-assert.equal(routes.size, 4, "adds only three namespaced routes")
+assert.equal(routes.size, 7, "adds only six namespaced routes")
+const sounds = routes.get("/cecilylove-desktop-notify/sound")
+assert.equal(sounds.auth, "required")
+for (const cue of ["complete", "pending", "error", "../index.js"]) {
+  let status, wav
+  await sounds.handler({ method: "GET", url: `${sounds.path}?cue=${cue}` }, { writeHead(code) { status = code }, end(data) { wav = data } })
+  if (cue.startsWith("..")) { assert.equal(status, 404); continue }
+  assert.equal(status, 200)
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF")
+  assert.equal(wav.readUInt32LE(24), 44100)
+  assert.equal(wav.readUInt32LE(40), wav.length - 44)
+  const pcm = Array.from({ length: (wav.length - 44) / 2 }, (_, i) => wav.readInt16LE(44 + i * 2))
+  const peak = pcm.reduce((p, x) => Math.max(p, Math.abs(x)), 0)
+  assert.ok(peak > 22000 && peak < 30000 && pcm[0] === 0 && pcm.at(-1) === 0)
+  console.log(`${cue}: ${(pcm.length / 44100).toFixed(3)} s, peak ${peak}`)
+}
+assert.equal(routes.get("/cecilylove-desktop-notify/raise").auth, "required")
+assert.equal(routes.get("/cecilylove-desktop-notify/windows").auth, "required")
 
 function call(path, method, payload, token) {
   const [routePath, query] = path.split("?")
@@ -126,6 +143,12 @@ function call(path, method, payload, token) {
 const endpoint = readFileSync(endpointFile, "utf8").trim()
 assert.ok(endpoint.startsWith("http://127.0.0.1:4567/cecilylove-desktop-notify/request?token="), `the endpoint carries the address and a token: ${endpoint}`)
 const token = new URL(endpoint).searchParams.get("token")
+const auth = routes.get("/cecilylove-desktop-notify/request").auth
+assert.equal(auth({ method: "POST", url: new URL(endpoint), headers: {} }), "anonymous")
+assert.equal(auth({ method: "POST", url: new URL(endpoint), headers: { origin: "https://other.invalid" } }), "deny")
+assert.equal(auth({ method: "POST", url: new URL("http://localhost/"), headers: {} }), "deny")
+assert.equal(call("/cecilylove-desktop-notify/windows", "GET", undefined, token).status, 403, "an external token cannot drain desktop clicks")
+assert.equal(call("/cecilylove-desktop-notify/raise", "POST", undefined, token).status, 403, "an external token cannot raise Desktop")
 
 const unauthorized = call("/cecilylove-desktop-notify/request", "POST", { title: "x", body: "y" })
 await sleep(80)

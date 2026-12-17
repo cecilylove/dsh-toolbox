@@ -3,17 +3,15 @@
  *
  * Mirrors what the Codex desktop app does for "something needs you":
  *
- *  - a native macOS banner for a finished turn, a pending approval / question /
+ *  - a native desktop banner for a finished turn, a pending approval / question /
  *    plan review, or a turn that failed;
  *  - a Dock badge whose number is the count of sessions currently needing you,
  *    i.e. every banner also leaves a persistent red dot until you open that
  *    session (the user's rule: a notification always implies the badge);
  *  - clicking the banner opens the session and raises the window.
  *
- * Both surfaces run in the renderer: `new Notification(...)` is forwarded by
- * Electron to the macOS notification centre **as DeepSeek Harness**, and
- * `navigator.setAppBadge()` reaches Electron's BadgeManager and ends up at
- * `NSDockTile.badgeLabel`. The host process cannot touch either.
+ * The renderer owns notification policy and badges. Windows posts through
+ * WinRT; macOS and Linux use Electron's Notification and Web Audio APIs.
  *
  * Facts, not bookkeeping: the completion and waiting facts come from the
  * harness's own `uiSession.sessionStatus` (the same ones the sidebar dots read),
@@ -30,12 +28,13 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const NS = "@cecilylove/dsh-plugin-desktop-notify"
     /** Reported by capabilities(); keep in step with package.json (cross-machine support). */
-    const VERSION = "0.1.1"
+    const VERSION = "0.1.4"
     const PREFERENCES_KEY = `${NS}:preferences`
 
     /** Defaults; override per field with the localStorage JSON described in README. */
     const DEFAULTS = {
       notifications: true,
+      sound: true,
       notifyComplete: true,
       notifyPending: true,
       notifyError: true,
@@ -305,6 +304,11 @@ window.__ModuleLoader__.load({
       }
 
       const preferences = readPreferences()
+      const desktop = window.location?.protocol === "dsh-app:"
+      const platform = desktop ? document.documentElement?.dataset?.platform : undefined
+      const windowsDesktop = platform === "win32"
+      const windowsPath = "/cecilylove-desktop-notify/windows"
+      const desktopHeaders = { "x-dsh-notify-desktop": "1" }
       askPermission()
 
       /** sessionId -> { completed?: true, pendingKind?: string, error?: string } */
@@ -411,6 +415,112 @@ window.__ModuleLoader__.load({
       let lastNotify
       /** The last banner click and what it managed to do — Windows/macOS differ here. */
       let lastClick
+      let retryTimer
+      let checking = false
+      let acknowledged = 0
+      let nativeStatus = windowsDesktop ? "starting" : desktop ? "electron" : "browser"
+      let audio
+      const banners = new Set()
+      const buffers = new Map()
+      const reports = []
+      const cueFor = kind => kind === "pending" ? "pending" : kind === "error" || kind.startsWith("complete:") ? "error" : "complete"
+
+      function loadCue(cue) {
+        if (!buffers.has(cue)) {
+          const request = fetch(`/cecilylove-desktop-notify/sound?cue=${cue}`).then(async response => {
+            if (!response.ok) throw new Error("missing cue")
+            return audio.decodeAudioData(await response.arrayBuffer())
+          }).catch(() => { buffers.delete(cue); return undefined })
+          buffers.set(cue, request)
+        }
+        return buffers.get(cue)
+      }
+
+      // Prepare but never start audio before the chosen banner path accepts it.
+      async function makeChime(kind) {
+        if (!desktop || !preferences.sound || typeof window.AudioContext !== "function" || typeof fetch !== "function") return
+        const cue = cueFor(kind)
+        let timer
+        try {
+          audio ??= new window.AudioContext()
+          const [buffer] = await Promise.race([
+            Promise.all([loadCue(cue), audio.state === "suspended" ? audio.resume() : undefined]),
+            new Promise(resolve => { timer = setTimeout(() => resolve([]), 350) }),
+          ])
+          if (!buffer || externalStopped || audio.state !== "running") return
+          return trace => {
+            const mark = status => {
+              trace.sound = status
+              if (windowsDesktop && !externalStopped) {
+                reports.push(`${cue}:${status}`)
+                if (reports.length > 12) reports.shift()
+              }
+            }
+            if (audio.state !== "running" || externalStopped) return mark("unavailable")
+            try {
+              const source = audio.createBufferSource()
+              source.buffer = buffer
+              source.connect(audio.destination)
+              source.onended = () => { source.disconnect(); mark("ended") }
+              source.start()
+              mark("started")
+            } catch { mark("failed") }
+          }
+        } catch { return undefined } finally { clearTimeout(timer) }
+      }
+
+      async function requestRaise(click) {
+        if (!desktop || externalStopped) return
+        click.raise = "requested"
+        try {
+          const response = await fetch("/cecilylove-desktop-notify/raise", { method: "POST", headers: desktopHeaders })
+          click.raise = response.ok ? "accepted" : `HTTP ${response.status}`
+        } catch { click.raise = "unavailable" }
+      }
+
+      function activate(kind, sessionId, raise = false) {
+        if (externalStopped) return
+        clearTimeout(retryTimer)
+        const click = lastClick = { kind, sessionId, at: new Date().toISOString(), focused: windowFocused() && windowVisible() }
+        if (raise && !click.focused) void requestRaise(click)
+        try { window.focus() } catch { /* Desktop also raises its own native window. */ }
+        const selected = () => Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find(isViewed)?.id
+        const before = selected()
+        if (sessionId) click.opened = openSessionTarget(sessionId)
+        const verify = (attempt) => {
+          if (externalStopped || lastClick !== click) return
+          const current = selected()
+          click.focused = windowFocused() && windowVisible()
+          if (sessionId) click.verified = current === sessionId
+          if (attempt === 3 || (click.focused && (!sessionId || click.verified)) ||
+              (current && current !== before && current !== sessionId)) return
+          retryTimer = setTimeout(() => {
+            if (externalStopped || lastClick !== click) return
+            const active = selected()
+            if (sessionId && !click.verified && active !== sessionId && (!active || active === before)) click.retried = openSessionTarget(sessionId)
+            if (click.verified && active && active !== sessionId) return
+            verify(attempt + 1)
+          }, [150, 350, 700][attempt])
+        }
+        verify(0)
+      }
+
+      async function checkActivation() {
+        if (!windowsDesktop || checking || externalStopped || !preferences.notifications) return
+        checking = true
+        try {
+          const headers = { ...desktopHeaders, "x-dsh-notify-ack": String(acknowledged), "x-dsh-notify-version": VERSION }
+          if (reports.length) headers["x-dsh-notify-audio"] = reports.shift()
+          const response = await fetch(windowsPath, { headers, cache: "no-store" })
+          nativeStatus = response.ok ? "connected" : `HTTP ${response.status}`
+          if (!response.ok) return
+          const target = await response.json()
+          if (target?.sequence && target.sequence !== acknowledged) {
+            activate(target.kind, target.sessionId)
+            acknowledged = target.sequence
+          }
+        } catch { nativeStatus = "unavailable" } finally { checking = false }
+      }
 
       /** Record why a banner did or did not reach the OS. */
       function recordNotify(entry) {
@@ -485,49 +595,37 @@ window.__ModuleLoader__.load({
       const EXTERNAL_PENDING_PATH = "/cecilylove-desktop-notify/pending"
       let externalTimer
       let externalStopped = false
+      // Initialize Web Audio inside a real user gesture, while the window is
+      // active. Decode the local files silently; never play a preview on input.
+      ctx.effect(() => {
+        if (!desktop || !preferences.notifications || !preferences.sound || typeof window.AudioContext !== "function" || typeof fetch !== "function") return
+        const detach = () => {
+          window.removeEventListener("pointerdown", prepare, true)
+          window.removeEventListener("keydown", prepare, true)
+        }
+        const prepare = () => {
+          try {
+            audio ??= new window.AudioContext()
+            if (audio.state === "suspended") void audio.resume().catch(() => {})
+            if (audio.state === "running") detach()
+            for (const cue of ["complete", "pending", "error"]) void loadCue(cue)
+          } catch { /* No usable audio device; retain the fallback path. */ }
+        }
+        window.addEventListener("pointerdown", prepare, true)
+        window.addEventListener("keydown", prepare, true)
+        return detach
+      }, `${NS}: prepare audio`)
       const showExternal = (item) => {
         const title = typeof item?.title === "string" && item.title !== "" ? item.title : "DeepSeek Harness"
         const body = typeof item?.body === "string" ? item.body.slice(0, 200) : ""
-        if (!preferences.notifications) {
-          recordNotify({ kind: "external", title, body, result: "skipped: preferences.notifications=false" })
-          return
-        }
-        if (!canNotify()) {
-          recordNotify({ kind: "external", title, body, result: "skipped: Notification unavailable" })
-          return
-        }
-        let notification
-        try {
-          notification = new Notification(title, { body })
-        } catch (error) {
-          recordNotify({ kind: "external", title, body, result: `threw: ${String(error)}` })
-          return
-        }
-        recordNotify({ kind: "external", title, body, result: "posted" })
-        notification.onclick = () => {
-          let focused = false
-          try {
-            window.focus()
-            focused = true
-          } catch {
-            /* focus is best effort */
-          }
-          const sessionId = typeof item?.sessionId === "string" && item.sessionId !== "" ? item.sessionId : null
-          const opened = sessionId === null ? undefined : openSessionTarget(sessionId)
-          lastClick = {
-            at: new Date().toISOString(),
-            kind: "external",
-            sessionId,
-            ...opened === undefined ? {} : { opened },
-            focused,
-          }
-        }
+        notify("external", typeof item?.sessionId === "string" && item.sessionId ? item.sessionId : null, title, body)
       }
       const pollExternal = async () => {
         if (externalStopped || typeof fetch !== "function") return
+        void checkActivation()
         try {
           const response = await fetch(EXTERNAL_PENDING_PATH, {
-            headers: { accept: "application/json" },
+            headers: { accept: "application/json", ...(desktop ? desktopHeaders : {}) },
             cache: "no-store",
           })
           if (!response.ok) return
@@ -567,20 +665,46 @@ window.__ModuleLoader__.load({
             return
           }
           if (!preferences.notifyComplete || kind === "forked" || kind === "interrupted") return
-          if (kind === "blocked") return notify("complete:blocked", sessionId, table.blockedTitle, bodyText(table.blocked(name), preferences.maxBodyChars))
-          if (kind === "max-tokens") return notify("complete:max-tokens", sessionId, table.maxTokensTitle, bodyText(table.maxTokens(name), preferences.maxBodyChars))
-          if (kind === "aborted") return notify("complete:aborted", sessionId, table.abortedTitle, bodyText(table.aborted(name), preferences.maxBodyChars))
-          notify("complete", sessionId, preferences.titleComplete || table.completeTitle, bodyText(table.complete(name, duration), preferences.maxBodyChars))
+          if (!desktop && end?.desktopActive && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(window.location?.hostname)) return
+          const post = (type, title, text) => notify(type, sessionId, title, bodyText(text, preferences.maxBodyChars), end?.turn)
+          if (kind === "blocked") return post("complete:blocked", table.blockedTitle, table.blocked(name))
+          if (kind === "max-tokens") return post("complete:max-tokens", table.maxTokensTitle, table.maxTokens(name))
+          if (kind === "aborted") return post("complete:aborted", table.abortedTitle, table.aborted(name))
+          post("complete", preferences.titleComplete || table.completeTitle, table.complete(name, duration))
         }
         if (typeof fetch !== "function") return deliver()
         void lookupTurnEnd(sessionId).then(deliver)
       }
 
       /** Post one banner; clicking it opens the session and raises the window. */
-      function notify(kind, sessionId, title, body) {
+      async function notify(kind, sessionId, title, body, turn) {
+        if (externalStopped) return
         if (!preferences.notifications) {
           recordNotify({ kind, sessionId, result: "skipped: preferences.notifications=false" })
           return
+        }
+        const chime = desktop && preferences.sound && canNotify() ? await makeChime(kind) : undefined
+        if (externalStopped) return
+        if (windowsDesktop && typeof fetch === "function" && (typeof Notification === "undefined" || Notification.permission !== "denied")) {
+          try {
+            const response = await fetch(windowsPath, {
+              method: "POST", headers: { ...desktopHeaders, "content-type": "application/json" },
+              body: JSON.stringify({ kind, sessionId, title, body, sound: preferences.sound, rendererAudio: !!chime, turn }),
+            })
+            const { result, audio: owner } = response.ok ? await response.json() : { result: "failed" }
+            if (["posted", "clicked", "closed", "disabled", "duplicate"].includes(result)) {
+              recordNotify({ kind, sessionId, title, body, via: "windows", result, cue: cueFor(kind), sound: owner })
+              if (!externalStopped && result === "posted" && owner === "renderer") chime?.(lastNotify)
+              return
+            }
+          } catch {
+            // A dropped response is not evidence that a native post failed.
+            if (nativeStatus === "connected") {
+              recordNotify({ kind, sessionId, result: "unknown: lost native response" })
+              return
+            }
+          }
+          if (externalStopped) return
         }
         if (!canNotify()) {
           const permission = typeof Notification === "undefined" ? "unavailable" : Notification.permission
@@ -589,53 +713,38 @@ window.__ModuleLoader__.load({
         }
         let notification
         try {
-          // No `tag` and no `silent`: Windows 11 silently drops web notifications
+          // No `tag`: Windows 11 silently drops web notifications
           // whose tag is longer than ~34 characters (electron/electron#40433), and
           // a long per-session tag was exactly what this used to pass. Deduplicate
           // before delivery instead of relying on the OS to replace a banner.
-          notification = new Notification(title, { body })
+          notification = new Notification(title, !preferences.sound || chime ? { body, silent: true } : { body })
         } catch (error) {
           recordNotify({ kind, sessionId, result: `threw: ${String(error)}` })
           return
         }
-        recordNotify({ kind, sessionId, title, body, result: "posted" })
+        const via = desktop ? "electron" : "browser"
+        recordNotify({ kind, sessionId, title, body, via, result: "requested", cue: cueFor(kind), sound: !preferences.sound ? "muted" : chime ? "pending" : "system" })
+        const trace = lastNotify
+        banners.add(notification)
+        if (banners.size > 64) {
+          const oldest = banners.values().next().value
+          banners.delete(oldest)
+          try { oldest.close() } catch { /* already dismissed */ }
+        }
+        notification.onshow = () => {
+          notification.onshow = null
+          if (externalStopped || !banners.has(notification)) return
+          trace.result = "shown"
+          chime?.(trace)
+        }
+        notification.onerror = () => {
+          trace.result = "failed"
+          banners.delete(notification)
+        }
+        notification.onclose = () => banners.delete(notification)
         notification.onclick = () => {
-          // Raise the window first: the navigation below is a layout operation and
-          // behaves best on an active window.
-          let focused = false
-          try {
-            window.focus()
-            focused = true
-          } catch {
-            /* focus is best effort */
-          }
-          const opened = openSessionTarget(sessionId)
-          lastClick = {
-            at: new Date().toISOString(),
-            kind,
-            sessionId,
-            opened,
-            focused,
-          }
-          // A window that was closed to the tray can swallow the first attempt;
-          // retry once after the OS finishes activating the application.
-          if (!opened.ok) {
-            setTimeout(() => {
-              const retry = openSessionTarget(sessionId)
-              lastClick = { ...lastClick, retried: retry }
-            }, 150)
-          }
-          // Windows applies foreground changes asynchronously and may swallow the
-          // first attempt; retry the raise without touching the selected session.
-          for (const delay of [60, 300]) {
-            setTimeout(() => {
-              try {
-                window.focus()
-              } catch {
-                /* focus is best effort */
-              }
-            }, delay)
-          }
+          if (externalStopped || !banners.delete(notification)) return
+          activate(kind, sessionId, true)
           try {
             notification.close()
           } catch {
@@ -781,7 +890,10 @@ window.__ModuleLoader__.load({
        * the badge without treating that flag as a new turn ending.
        */
       ctx.effect(() => {
-        const reevaluate = () => sync()
+        const reevaluate = () => {
+          sync()
+          if (windowFocused() && windowVisible()) void checkActivation()
+        }
         const bindings = []
         const bind = (target, names) => {
           try {
@@ -821,6 +933,13 @@ window.__ModuleLoader__.load({
       ctx.effect(() => () => {
         externalStopped = true
         clearInterval(externalTimer)
+        clearTimeout(retryTimer)
+        for (const banner of banners) {
+          try { banner.close() } catch { /* already dismissed */ }
+        }
+        banners.clear()
+        buffers.clear()
+        void audio?.close().catch(() => {})
       }, `${NS}: external interface release`)
 
       ctx.effect(() => () => {
@@ -866,6 +985,7 @@ window.__ModuleLoader__.load({
               }
             })(),
             notification: typeof Notification === "undefined" ? "unavailable" : Notification.permission,
+            nativeStatus,
             badge: canBadge(),
             remote: (() => {
               try {
@@ -978,9 +1098,9 @@ window.__ModuleLoader__.load({
           }
           return result
         },
-        /** Fire the plugin's real delivery path (tag + silent), so its options can be compared. */
-        testNotifyPath() {
-          notify("probe", "cecilylove-desktop-notify-probe", "DSH 通知自检（插件路径）", "这条走插件真实的 notify()，带 tag/silent 参数")
+        /** Test the actual notification path against a real session. */
+        async testNotifyPath(sessionId = Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find(isViewed)?.id ?? null) {
+          await notify("probe", sessionId, "DSH 通知自检", sessionId ? "点击返回测试会话" : "点击返回 DSH")
           return lastNotify ?? null
         },
       }

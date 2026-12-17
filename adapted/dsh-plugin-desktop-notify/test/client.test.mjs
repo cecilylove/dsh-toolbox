@@ -31,7 +31,7 @@ const check = (name, condition, detail) => {
 }
 
 /** Build one isolated renderer world, so module state never leaks between scenarios. */
-function createWorld({ preferences, fetch } = {}) {
+function createWorld({ preferences, fetch, windows = false, platform = windows ? "win32" : null, AudioContext } = {}) {
   const disposers = []
   const notifications = []
   const badgeWrites = []
@@ -82,6 +82,8 @@ function createWorld({ preferences, fetch } = {}) {
     setTimeout,
     clearTimeout,
     window: {
+      location: { protocol: platform ? "dsh-app:" : "https:" },
+      AudioContext,
       __DSH_DESKTOP_NOTIFY__: "upstream",
       __ModuleLoader__: {
         load(definition) {
@@ -120,7 +122,7 @@ function createWorld({ preferences, fetch } = {}) {
       },
     },
     document: {
-      documentElement: { lang: "zh-CN" },
+      documentElement: { lang: "zh-CN", dataset: { platform } },
       get visibilityState() {
         return visible ? "visible" : "hidden"
       },
@@ -247,6 +249,141 @@ const user = (id, title, extra = {}) => ({ [id]: { id, title, origin: "user", ..
 const viewed = (id, title) => user(id, title, { retainedBy: { mainView: 1 } })
 
 console.log("client-half harness")
+for (const platform of ["darwin", "linux"]) {
+  let sounds = 0
+  let closed = false
+  const raises = []
+  class AudioContext {
+    state = "running"
+    currentTime = 0
+    async decodeAudioData(bytes) { return bytes }
+    createBufferSource() { return { connect() {}, start() { sounds++ }, disconnect() {} } }
+    async close() { closed = true }
+  }
+  const fetch = async (path, options) => {
+    if (path.includes("/sound?")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(32) }
+    if (path.endsWith("/raise")) raises.push(options)
+    const value = path.includes("/turn?") ? { turn: 9, kind: "completed", desktopActive: true } : []
+    return { ok: true, json: async () => value }
+  }
+  const world = createWorld({ platform, AudioContext, fetch })
+  world.setFocus(false)
+  for (const running of [true, false, true, false]) {
+    world.setState(new Map([["a", { running }]]), { ...user("a", "完成的会话"), ...viewed("b", "另一个会话") })
+  }
+  await world.settle(5)
+  const banner = world.notifications[0]
+  check(`${platform}: one silent native banner; do not raise before click`, world.notifications.length === 1 && banner.options.silent && !raises.length && !sounds)
+  banner.onshow?.()
+  banner.onshow?.()
+  check(`${platform}: one chime after the banner is shown`, sounds === 1 && world.diagnostics().state().lastNotify.sound === "started")
+  await world.diagnostics().testNotifyPath("b")
+  banner.onclick()
+  check(`${platform}: clicking an earlier banner opens its own session and requests desktop focus`, world.opened.join() === "a" && raises.length === 1 && raises[0].method === "POST" && raises[0].headers["x-dsh-notify-desktop"] === "1")
+  world.setState(new Map(), viewed("a", "完成的会话"))
+  world.setFocus(true)
+  await world.settle(190)
+  const click = world.diagnostics().state().lastClick
+  check(`${platform}: verifies window focus and session independently`, click.focused && click.verified && click.raise === "accepted" && world.opened.length === 1)
+  world.dispose()
+  world.notifications[1].onclick()
+  check(`${platform}: unload releases banners/audio and ignores stale clicks`, closed && world.notifications[1].closed && raises.length === 1)
+  const muted = createWorld({ platform, AudioContext, preferences: { sound: false } })
+  await muted.diagnostics().testNotifyPath("x")
+  muted.notifications[0].onshow()
+  check(`${platform}: mute disables both audio paths`, muted.notifications[0].options.silent && sounds === 1)
+  muted.dispose()
+  const fallback = createWorld({ platform })
+  await fallback.diagnostics().testNotifyPath("x")
+  check(`${platform}: missing Web Audio leaves system sound enabled`, !fallback.notifications[0].options.silent && fallback.diagnostics().state().lastNotify.sound === "system")
+  fallback.dispose()
+  const suspended = createWorld({ platform, fetch, AudioContext: class extends AudioContext {
+    state = "suspended"
+    resume() { return new Promise(() => {}) }
+  } })
+  await suspended.diagnostics().testNotifyPath("x")
+  check(`${platform}: blocked audio cannot hold the banner indefinitely`, !suspended.notifications[0].options.silent && sounds === 1)
+  suspended.dispose()
+}
+{
+  const played = []
+  const loaded = []
+  let status = "posted"
+  let renderer = false
+  const world = createWorld({ windows: true, AudioContext: class {
+    state = "running"
+    async decodeAudioData(bytes) { return bytes }
+    createBufferSource() { return { connect() {}, start() { played.push(this.buffer) }, disconnect() {} } }
+    async close() {}
+  }, fetch: async (path, options) => {
+    if (path.includes("/sound?")) {
+      const cue = path.split("=").pop()
+      loaded.push(cue)
+      return { ok: true, arrayBuffer: async () => cue }
+    }
+    if (options.method === "POST") {
+      renderer = JSON.parse(options.body).rendererAudio
+      return { ok: true, json: async () => ({ result: status, audio: "renderer" }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  } })
+  await world.diagnostics().testNotifyPath("b")
+  check("Windows: requests renderer-only playback, uses built-in completion WAV", renderer && played.join() === "complete" && !world.notifications.length)
+  for (status of ["disabled", "duplicate"]) await world.diagnostics().testNotifyPath("b")
+  check("Windows: rejected or duplicate banners never play; cache reuse", played.length === 1 && loaded.length === 1)
+  status = "posted"
+  world.setState(new Map([["a", { running: true }]]), user("a", "task"))
+  world.setState(new Map([["a", { running: true, pendingInteraction: {kind:"approval"} }]]))
+  await world.settle(10)
+  world.emitError("a", "oops")
+  await world.settle(10)
+  check("Windows: waiting and failure use distinct bundled WAVs", played.join() === "complete,pending,error", played)
+  world.dispose()
+}
+{
+  const posted = []
+  let activation = {}
+  const world = createWorld({ windows: true, fetch: async (path, options) => {
+    let value = path.includes("/turn?") ? { turn: 8, kind: "completed" } : []
+    if (path.endsWith("/windows")) {
+      if (options.method === "POST") {
+        posted.push(JSON.parse(options.body))
+        value = { result: "posted" }
+      } else {
+        value = activation
+        activation = {}
+      }
+    }
+    return { ok: true, json: async () => value }
+  } })
+  world.setFocus(false)
+  const list = { ...viewed("a", "原会话"), ...user("b", "目标会话") }
+  for (const running of [true, false, true, false]) world.setState(new Map([["b", { running }]]), list)
+  await world.settle(15)
+  check("Windows: one native banner, sound and correct target per turn", posted.length === 1 && posted[0].sound && posted[0].sessionId === "b" && posted[0].body.includes("目标会话"))
+  check("Windows: no double notification or focus theft", !world.notifications.length && !world.opened.length && !world.focusCalls())
+  activation = { kind: "complete", sessionId: "b", sequence: 1 }
+  world.setFocus(true)
+  await world.settle(200)
+  check("Windows: silent navigation miss is retried", world.opened.join() === "b,b")
+  world.setState(new Map(), { ...user("a", "原会话"), ...viewed("b", "目标会话") })
+  await world.settle(400)
+  check("Windows: verifies mainView without another open", world.diagnostics().state().lastClick.verified && world.opened.length === 2)
+  world.dispose()
+}
+{
+  const world = createWorld({ windows: true, preferences: { sound: false }, fetch: async () => ({ ok: false }) })
+  await world.diagnostics().testNotifyPath("a")
+  await world.diagnostics().testNotifyPath("b")
+  check("Windows: unavailable bridge falls back once per notification and honors mute", world.notifications.length === 2 && world.notifications[0].options.silent)
+  world.notifications[0].onclick()
+  world.notifications[1].onclick()
+  await world.settle(200)
+  check("Windows: latest click cancels an older retry", world.opened.join() === "a,b,b")
+  world.dispose()
+  await world.settle(400)
+  check("Windows: unloading cancels pending navigation", world.opened.length === 3)
+}
 {
   const paths = []
   const world = createWorld({ fetch: async (url) => { paths.push(url); return { ok: false } } })

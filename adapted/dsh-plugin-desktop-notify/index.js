@@ -16,9 +16,11 @@
 
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { createWindowsBridge } from "./lib/windows.js"
+import { activationCommand, raiseDesktop } from "./lib/desktop.js"
 
 /** Read the notification in argv order, so no AppleScript string escaping is needed. */
 const APPLESCRIPT = [
@@ -65,6 +67,9 @@ const TURN_END_BODIES = {
 const API_REQUEST_PATH = "/cecilylove-desktop-notify/request"
 const API_PENDING_PATH = "/cecilylove-desktop-notify/pending"
 const API_TURN_PATH = "/cecilylove-desktop-notify/turn"
+const WINDOWS_PATH = "/cecilylove-desktop-notify/windows"
+const RAISE_PATH = "/cecilylove-desktop-notify/raise"
+const SOUND_PATH = "/cecilylove-desktop-notify/sound"
 
 /** Read one JSON request body, bounded by `limit` bytes. */
 function readBody(request, limit) {
@@ -138,6 +143,74 @@ function mountInterface(ctx, config, state) {
 
     const token = randomBytes(16).toString("hex")
     const queue = []
+    let activation
+    let sequence = 0
+    let desktopSeen = 0
+    const recentTurns = new Set()
+    const desktop = !config.dryRun && !!activationCommand()
+    const windows = process.platform === "win32" && desktop
+      ? createWindowsBridge(target => {
+          activation = { ...target, sequence: ++sequence, at: Date.now() }
+          void noteToLog(config.logPath, `windows: clicked ${target.kind} #${sequence}`)
+        }, undefined, undefined, event => { void noteToLog(config.logPath, `windows: helper ${event}`) })
+      : undefined
+    let disposed = false
+    let connected = false
+
+    // Only the authenticated desktop renderer, never the external request token.
+    function trustedDesktop(request, peer) {
+      return !!peer && request.headers["x-dsh-notify-desktop"] === "1" && !request.headers.origin &&
+        ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket?.remoteAddress)
+    }
+    let lastRaise = 0
+    function raise(request, response, peer) {
+      if (!trustedDesktop(request, peer)) return answer(response, 403, {})
+      if (request.method !== "POST") return answer(response, 405, {})
+      if (!desktop || disposed) return answer(response, 503, {})
+      if (Date.now() - lastRaise < 1000) return answer(response, 429, {})
+      lastRaise = Date.now()
+      answer(response, raiseDesktop() ? 202 : 503, {})
+    }
+    async function windowsRequest(request, response, peer) {
+      if (!trustedDesktop(request, peer)) return answer(response, 403, {})
+      if (!windows || disposed) return answer(response, 503, {})
+      if (!connected && request.headers["x-dsh-notify-version"] === "0.1.4") {
+        connected = true
+        void noteToLog(config.logPath, "windows: desktop connected v0.1.4")
+      }
+      desktopSeen = Date.now()
+      if (request.method === "GET") {
+        const report = request.headers["x-dsh-notify-audio"]
+        if (typeof report === "string" && /^(complete|pending|error):(started|ended|failed|unavailable)$/.test(report)) {
+          void noteToLog(config.logPath, `windows: audio ${report}`)
+        }
+        if (activation && (Date.now() - activation.at > 15000 || request.headers["x-dsh-notify-ack"] === String(activation.sequence))) {
+          activation = undefined
+        }
+        return answer(response, 200, activation ?? {})
+      }
+      if (request.method !== "POST") return answer(response, 405, {})
+      const payload = await readBody(request, 8192)
+      if (disposed || typeof payload?.title !== "string" || typeof payload.body !== "string" ||
+          typeof payload.kind !== "string" || !(payload.sessionId === null || typeof payload.sessionId === "string")) {
+        return answer(response, 400, {})
+      }
+      const key = Number.isSafeInteger(payload.turn) && payload.kind.startsWith("complete")
+        ? JSON.stringify([payload.sessionId, payload.turn]) : null
+      if (key && recentTurns.has(key)) return answer(response, 200, { result: "duplicate" })
+      if (key) recentTurns.add(key)
+      if (recentTurns.size > 256) recentTurns.delete(recentTurns.values().next().value)
+      const sound = config.sound && payload.sound !== false
+      const renderer = sound && payload.rendererAudio === true
+      const result = await windows.post({
+        title: payload.title.slice(0, 160), body: payload.body.slice(0, 400),
+        sessionId: payload.sessionId, kind: payload.kind.slice(0, 40).replace(/[^a-z:-]/g, ""),
+        sound: sound && !renderer,
+      })
+      const audio = !sound ? "muted" : renderer ? "renderer" : "helper"
+      void noteToLog(config.logPath, `windows: ${result} audio=${audio}`)
+      answer(response, 200, { result, audio })
+    }
 
     const urlOf = (request) => {
       try {
@@ -216,12 +289,13 @@ function mountInterface(ctx, config, state) {
       answer(response, 202, { ok: true, queued: queue.length })
     }
 
-    const pending = (request, response) => {
+    const pending = (request, response, peer) => {
       if (rejected(request, response, false)) return
       if (request.method !== "GET") {
         answer(response, 405, { ok: false, error: "use GET" })
         return
       }
+      if (desktop && trustedDesktop(request, peer)) desktopSeen = Date.now()
       const items = queue.splice(0, queue.length)
       answer(response, 200, items)
     }
@@ -234,18 +308,27 @@ function mountInterface(ctx, config, state) {
       }
       const sessionId = urlOf(request)?.searchParams.get("sessionId") ?? ""
       const entry = state.lastTurnEnds.get(sessionId)
-      answer(response, 200, entry === undefined ? {} : { turn: entry.turn, kind: entry.kind, at: entry.at })
+      answer(response, 200, {
+        ...entry === undefined ? {} : { turn: entry.turn, kind: entry.kind, at: entry.at },
+        ...Date.now() - desktopSeen < 10000 ? { desktopActive: true } : {},
+      })
     }
 
     let disposers
     try {
       disposers = [
-        server.register({ kind: "exact", path: API_REQUEST_PATH, handler: (request, response) => {
+        server.register({ kind: "exact", path: API_REQUEST_PATH,
+          // External tools have the plugin token, not a Desktop login cookie.
+          auth: request => request.method === "POST" && !request.headers.origin && tokenOf(request) === token ? "anonymous" : "deny",
+          handler: (request, response) => {
+          if (request.socket && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress)) {
+            return answer(response, 403, {})
+          }
           void post(request, response).catch(() => answer(response, 500, { ok: false }))
         } }),
-        server.register({ kind: "exact", path: API_PENDING_PATH, handler: (request, response) => {
+        server.register({ kind: "exact", path: API_PENDING_PATH, handler: (request, response, peer) => {
           try {
-            pending(request, response)
+            pending(request, response, peer)
           } catch {
             answer(response, 500, [])
           }
@@ -256,6 +339,20 @@ function mountInterface(ctx, config, state) {
           } catch {
             answer(response, 500, {})
           }
+        } }),
+        server.register({ kind: "exact", path: SOUND_PATH, auth: "required", handler: async (request, response) => {
+          if (request.method !== "GET") return answer(response, 405, {})
+          const cue = urlOf(request)?.searchParams.get("cue")
+          if (!["complete", "pending", "error"].includes(cue)) return answer(response, 404, {})
+          try {
+            const data = await readFile(new URL(`./sounds/${cue}.wav`, import.meta.url))
+            response.writeHead(200, { "content-type": "audio/wav", "content-length": data.length, "cache-control": "no-store" })
+            response.end(data)
+          } catch { answer(response, 404, {}) }
+        } }),
+        server.register({ kind: "exact", path: RAISE_PATH, auth: "required", handler: raise }),
+        server.register({ kind: "exact", path: WINDOWS_PATH, auth: "required", handler: (request, response, peer) => {
+          return windowsRequest(request, response, peer).catch(() => answer(response, 500, {}))
         } }),
       ]
     } catch (error) {
@@ -283,6 +380,8 @@ function mountInterface(ctx, config, state) {
     }
 
     hostCtx.effect(() => () => {
+      disposed = true
+      windows?.dispose()
       for (const dispose of disposers) {
         try {
           dispose()

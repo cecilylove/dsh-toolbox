@@ -13,8 +13,15 @@
 - **还在进行的排在前面**——正在跑、等你审批/回答、刚出错 的会话排到**手动置顶的下面、其余会话的上面**，处理完自动放回原位；完成未读只进小红点，不搬动列表
 - **小红点**——应用图标上显示「需要你的会话数」，你看过之后才清零
 - **点击通知**——切到对应会话，而不是只把应用叫到前面
+- **桌面端**——Windows、macOS 和 Linux 默认弹出系统通知并播放一次提示音。点击时才请求唤起 DSH，恢复窗口并核对会话。连续点击以最后一条为准。
 
 子智能体的会话默认不提醒（可在偏好里打开）。
+
+### 内置提示音
+
+三个桌面平台共用离线的玻璃琴音色。完成和普通外部通知用上扬双音（`complete.wav`），等待操作用两次轻敲（`pending.wav`），失败、拦截、停止和达到上限用下行双音（`error.wav`）。可直接打开 `sounds` 目录下的文件试听。开发时可用 `node scripts/chimes.mjs` 重新合成。
+
+Windows 原生横幅静音。正常由 DSH 在收到投递回执后通过 Web Audio 播放；音频准备失败时由 Windows 助手播放同一个内置文件，两者不同时发声。`testNotifyPath()` 测试真实路径，`testNotification()` 只检查系统通知，不验证插件音效。
 
 ## 安装
 
@@ -33,6 +40,7 @@ git+https://github.com/cecilylove/dsh-toolbox.git#<SHA>&path:/adapted/dsh-plugin
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `notifications` | `true` | 总开关 |
+| `sound` | `true` | 设为 `false` 保留横幅、关闭提示音，修改后刷新。独立音效受系统音量影响，不一定随通知中心的静音或勿扰关闭。 |
 | `notifyComplete` | `true` | 任务完成时通知 |
 | `notifyPending` | `true` | 等待审批 / 回答 / 计划确认时通知 |
 | `notifyError` | `true` | 任务失败时通知 |
@@ -56,12 +64,13 @@ __CECILYLOVE_DESKTOP_NOTIFY__.capabilities()   // 平台、通知权限、小红
 __CECILYLOVE_DESKTOP_NOTIFY__.state()          // 小红点、待处理会话、最近一次通知/点击
 __CECILYLOVE_DESKTOP_NOTIFY__.report()         // 上面全部 + 窗口焦点，便于排查
 __CECILYLOVE_DESKTOP_NOTIFY__.orderState()     // 当前被排到前面的是哪几条、按什么顺序
+await __CECILYLOVE_DESKTOP_NOTIFY__.testNotifyPath() // 发一条绑定当前会话的测试通知
 ```
 
 
 ## 给其它工具用的通知接口
 
-脚本、浏览器代理和定时任务只需向 `request` 接口发送通知，另外两个接口供插件内部使用。
+脚本、浏览器代理和定时任务只需向 `request` 接口发送通知；内部接口使用 DSH 登录态。Windows 桌面端另外通过 `/cecilylove-desktop-notify/windows` 发送原生通知和确认点击，不对外部 token 开放。
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
@@ -108,8 +117,9 @@ urllib.request.urlopen(request, timeout=3).read()
   代价是侧栏的排序方式会显示成「手动」，
   而且你把会话拖动排序后，下一次有会话需要你时会被重排覆盖。不想要就 `orderAttention: false`
 
-- **Windows**：点通知会切到对应会话，但窗口不一定到前台——`AppUserModelID` 和主进程 focus 通道属于桌面端，渲染层插件做不到
-- **通知归属**：系统通知中心里显示为 DeepSeek Harness（用的是渲染层原生通知）
+- **Windows**：正式版桌面端使用系统自带的 Windows PowerShell、.NET 和 WinRT；首次投递时启动一个无窗口进程，不安装服务。保留最近 64 条通知的点击映射，最长一小时，退出或重载宿主后失效。系统禁用通知时不强制弹窗。组件不可用时回退网页通知，声音及前台激活能力取决于系统。
+- **macOS / Linux**：由 Electron 发系统横幅。Web Audio 可用时关闭横幅自带声音，收到显示事件后播放短音；不可用时交给系统决定是否发声。点击后若窗口仍未激活，macOS 通过系统 `open` 唤起当前应用包，Linux 请求 DSH 单实例恢复主窗口。需有 DSH 桌面版、允许系统通知；Linux 还需要支持通知点击操作的桌面通知服务，Wayland 或窗口管理器可能限制置前。非桌面浏览器只使用网页通知和页面聚焦。
+- **验收**：在 A 会话启动任务，切到 B 并最小化 DSH。完成时检查一条通知、一声提示；点通知后应恢复 DSH 并显示 A。诊断中 `lastNotify.via` 区分 `windows`、`electron` 和 `browser`，`lastClick.verified` 表示是否选中目标会话，`lastClick.focused` 表示窗口是否可见并聚焦。`lastNotify.sound` 的 `started` / `ended` 为音频节点启动 / 结束，`helper` 为委托助手，`muted` 为静音，不代表实际扬声器音量。
 - **宿主半边**（`index.js`，osascript 兜底）默认关闭；只有渲染层拿不到 `Notification` 时才需要打开
 
 ## 开发
@@ -117,6 +127,8 @@ urllib.request.urlopen(request, timeout=3).read()
 ```bash
 node test/client.test.mjs      # 渲染层：文案、小红点、点击链路
 node test/host.test.mjs        # 宿主兜底：dryRun 下的事件处理
+node test/windows.test.mjs     # 回调隔离；Windows 还会创建通知模板，不实际弹窗
+node test/desktop.test.mjs     # 三端窗口唤起参数与非桌面环境保护，不启动应用
 ```
 
 ## 协议

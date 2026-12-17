@@ -1,6 +1,6 @@
 {
   "name": "@cecilylove/dsh-plugin-desktop-notify",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "private": true,
   "engines": {
     "dsh": "^0.3.0-rc.1"
@@ -20,6 +20,10 @@
   "files": [
     "index.js",
     "lib/client.js",
+    "lib/windows.js",
+    "lib/desktop.js",
+    "lib/Toast.cs",
+    "sounds/*.wav",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -51,6 +55,8 @@
     "deepseek-harness",
     "deepseek",
     "macos",
+    "windows",
+    "linux",
     "notification",
     "dock-badge",
     "unread"
@@ -65,6 +71,6 @@
     "url": "https://github.com/cecilylove/dsh-toolbox/issues"
   },
   "scripts": {
-    "test": "node test/client.test.mjs && node test/host.test.mjs"
+    "test": "node test/client.test.mjs && node test/host.test.mjs && node test/windows.test.mjs && node test/desktop.test.mjs"
   }
 }

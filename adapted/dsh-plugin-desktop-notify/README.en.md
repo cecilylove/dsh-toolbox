@@ -32,6 +32,7 @@ Stored in localStorage under `@cecilylove/dsh-plugin-desktop-notify:preferences`
 | --- | --- | --- |
 | `notifications` | `true` | Master switch |
 | `notifyComplete` | `true` | Notify when a turn finishes |
+| `sound` | `true` | Play a desktop chime. Set to false and reload to mute it; system notification quiet mode may not mute this sound. |
 | `notifyPending` | `true` | Notify for an approval / question / plan |
 | `notifyError` | `true` | Notify when a turn fails |
 | `notifyViewed` | `false` | Also notify for the session you are looking at |
@@ -105,11 +106,9 @@ Notes:
 
 ## Known limits
 
-- **Windows**: clicking a notification switches the session, but the window does
-  not always come to the front — the AppUserModelID and a main-process focus
-  channel are the desktop app's to provide
-- **Attribution**: the notification centre shows DeepSeek Harness, because the
-  banner is a renderer-side native notification
+- **Desktop sounds**: offline glass-key WAVs rise for completion, repeat for an interaction and descend for a failure. Windows prefers Web Audio and hands playback to its helper only if preparation fails.
+- **macOS and Linux Desktop**: Electron sends the banner. Web Audio plays the cue on display when available, otherwise the OS controls sound. A click requests activation of the installed app and selects the originating session. Linux requires a desktop notification service with click actions; compositor policies can prevent focus. In a browser, only web notifications and page focus are available.
+- **Windows Desktop**: uses Windows PowerShell, .NET and WinRT for a silent toast plus one chime. Clicking restores DSH and selects the originating session. The helper retains up to 64 targets for an hour while the host stays running. Web fallback cannot guarantee foreground activation or sound.
 - **Host half** (`index.js`, an osascript fallback) is off by default; switch it on
   only when a renderer cannot post notifications
 
