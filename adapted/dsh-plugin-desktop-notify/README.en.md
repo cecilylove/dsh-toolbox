@@ -16,7 +16,7 @@ Subagent sessions are skipped by default.
 
 ## Install
 
-In **Plugins → Add plugin**, paste this Git spec with `<SHA>` replaced by a full 40-character commit from this private repository:
+In **Plugins → Add plugin**, paste this Git spec with `<SHA>` replaced by a full 40-character commit from this repository:
 
 ```
 git+https://github.com/cecilylove/dsh-toolbox.git#<SHA>&path:/adapted/dsh-plugin-desktop-notify

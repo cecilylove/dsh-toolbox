@@ -25,7 +25,7 @@ Windows 原生横幅静音。正常由 DSH 在收到投递回执后通过 Web Au
 
 ## 安装
 
-在 DSH「插件 → 添加插件」中粘贴下方 Git 地址，将 `<SHA>` 替换为本仓库已推送的 40 位提交号。需要有私有仓库读取权限，无需发布到 npm。
+在 DSH「插件 → 添加插件」中粘贴下方 Git 地址，将 `<SHA>` 替换为本仓库已推送的 40 位提交号，无需发布到 npm。
 
 ```text
 git+https://github.com/cecilylove/dsh-toolbox.git#<SHA>&path:/adapted/dsh-plugin-desktop-notify

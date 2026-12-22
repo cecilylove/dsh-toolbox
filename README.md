@@ -14,4 +14,4 @@
 - **自己开发**：有第一个自研插件时，再建立 `plugins/`。
 - **基于第三方开发**：保留许可和来源记录，放入 `adapted/`，独立命名、维护和发布版本。仅按需手动同步上游变更。
 
-通用 Agent 技能和 MCP 收藏见 [agent-toolbox](https://github.com/cecilylove/agent-toolbox)。
+通用 Agent 技能和 MCP 收藏维护在个人私有仓库 `cecilylove/agent-toolbox`。
