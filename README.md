@@ -2,7 +2,7 @@
 
 个人 DeepSeek Harness（DSH）工具箱，集中维护自己的插件和第三方插件收藏。
 
-**[浏览插件收藏](bookmarks/plugins.md)** · 按用途查找 GitHub 上游、npm 包名、本机版本和已知兼容性问题。
+**[浏览插件收藏](bookmarks/plugins.md)** · 按用途查找 GitHub 上游、npm 包名、使用状态和已知兼容性问题（纯收藏不追踪版本号，安装以最新为准；二开基线记录在各自 `UPSTREAM.md`）。
 
 ## 独立维护的插件
 
