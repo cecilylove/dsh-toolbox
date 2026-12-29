@@ -21,6 +21,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { createWindowsBridge } from "./lib/windows.js"
 import { activationCommand, raiseDesktop } from "./lib/desktop.js"
+import manifest from "./package.json" with { type: "json" }
 
 /** Read the notification in argv order, so no AppleScript string escaping is needed. */
 const APPLESCRIPT = [
@@ -174,9 +175,9 @@ function mountInterface(ctx, config, state) {
     async function windowsRequest(request, response, peer) {
       if (!trustedDesktop(request, peer)) return answer(response, 403, {})
       if (!windows || disposed) return answer(response, 503, {})
-      if (!connected && request.headers["x-dsh-notify-version"] === "0.1.4") {
+      if (!connected && request.headers["x-dsh-notify-version"] === manifest.version) {
         connected = true
-        void noteToLog(config.logPath, "windows: desktop connected v0.1.4")
+        void noteToLog(config.logPath, `windows: desktop connected v${manifest.version}`)
       }
       desktopSeen = Date.now()
       if (request.method === "GET") {

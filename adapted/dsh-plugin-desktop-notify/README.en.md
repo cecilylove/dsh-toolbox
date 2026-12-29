@@ -16,6 +16,8 @@ Subagent sessions are skipped by default.
 
 ## Install
 
+Version `0.1.5` supports DSH `0.3.x` (from `0.3.0-rc.1`) and `0.4.x` (from `0.4.0-rc.1`). If DSH reports `incompatible-version`, update the plugin rather than granting an exemption. A Git install pinned to an older commit does not update automatically.
+
 In **Plugins → Add plugin**, paste this Git spec with `<SHA>` replaced by a full 40-character commit from this repository:
 
 ```

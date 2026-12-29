@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const NS = "@cecilylove/dsh-plugin-desktop-notify"
     /** Reported by capabilities(); keep in step with package.json (cross-machine support). */
-    const VERSION = "0.1.4"
+    const VERSION = "0.1.5"
     const PREFERENCES_KEY = `${NS}:preferences`
 
     /** Defaults; override per field with the localStorage JSON described in README. */
@@ -281,6 +281,8 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // DSH 0.3 needs the dotted key. Cordis in 0.4 normalizes it to uiSession:sessionStatus.
+    // Do not require both spellings: all injected services must exist before activation.
     const inject = ["sessions", "uiSession", "uiSession.sessionStatus", "uiWorkspace", "locale"]
 
     /**

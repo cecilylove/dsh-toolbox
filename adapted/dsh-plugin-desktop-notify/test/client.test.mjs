@@ -203,13 +203,10 @@ function createWorld({ preferences, fetch, windows = false, platform = windows ?
   const plugin = loader.factory(() => {
     throw new Error("the client half must not require anything")
   })
-  // A plain object would let the client read undeclared Cordis services.
-  for (const key of ["uiSession", "uiSession.sessionStatus"]) {
-    if (!plugin.inject.includes(key)) throw new Error(`cannot get property "${key}" without inject`)
-  }
   plugin.apply(ctx)
 
   return {
+    inject: plugin.inject,
     notifications,
     badgeWrites,
     opened,
@@ -707,9 +704,19 @@ for (const [sequence, expected] of [
   check("orderAttention:false never writes an order", world.orderWrites().length === 0, JSON.stringify(world.orderWrites()))
 }
 
-// 10. The renderer half reports the version the package actually ships.
+// 15. A missing service leaves the whole plugin inactive, even if the test double can read it.
 {
   const world = createWorld()
+  check("manifest keeps the 0.3 and 0.4 RC release lines", pkg.engines.dsh === "^0.3.0-rc.1 || ^0.4.0-rc.1")
+  for (const [version, statusKey, normalize] of [
+    ["0.3", "uiSession.sessionStatus", key => key],
+    ["0.4", "uiSession:sessionStatus", key => key.replaceAll(".", ":")],
+  ]) {
+    const services = new Set(["sessions", "uiSession", statusKey, "uiWorkspace", "locale"])
+    const keys = world.inject.map(normalize)
+    check(`DSH ${version}: session status is declared and all dependencies resolve`,
+      keys.includes("uiSession") && keys.includes(statusKey) && keys.every(key => services.has(key)))
+  }
   check("client VERSION matches package.json", world.diagnostics()?.version === pkg.version, `${world.diagnostics()?.version} vs ${pkg.version}`)
 }
 
